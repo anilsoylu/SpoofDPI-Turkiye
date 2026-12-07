@@ -30,7 +30,8 @@ final class AppState: ObservableObject {
     @Published var port: Int = 988
     @Published var domains: [String] = []
     @Published var version: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
-    @Published var cliInstalled: Bool = false
+    // True once a CLI is found and `spoofdpi-tr install` has put the root helper in place.
+    @Published var installed: Bool = false
     @Published var busy: Bool = false
     @Published var mode: String = "app"
 
@@ -47,7 +48,8 @@ final class AppState: ObservableObject {
     }
 
     func refresh() {
-        cliInstalled = CLI.findBinary() != nil
+        installed = CLI.findBinary() != nil
+            && FileManager.default.fileExists(atPath: Self.helperPath)
 
         if let cfg = Self.readConfig() {
             port = cfg.port
@@ -89,11 +91,12 @@ final class AppState: ObservableObject {
 
     // MARK: - Service status
 
+    private static let helperPath = "/usr/local/libexec/spoofdpi-tr-helper"
     private static let protectionOnLine = "Koruma : acik"
 
     private func isServiceRunning() -> Bool {
         // The CLI decides; the app only reads its verdict line.
-        guard cliInstalled else { return false }
+        guard installed else { return false }
         return CLI.status().out.contains(Self.protectionOnLine)
     }
 
@@ -127,7 +130,7 @@ final class AppState: ObservableObject {
     // off otherwise. With no saved intent (upgrade from an older version) it is derived
     // from the current state. Runs detached so sudo processes do not delay launch.
     func applyLaunchPolicy() {
-        guard cliInstalled, mode == "app" else { return }
+        guard installed, mode == "app" else { return }
         let pid = ProcessInfo.processInfo.processIdentifier
         let wanted = Self.readConfig()?.wanted ?? running
         let wasRunning = running
@@ -155,7 +158,7 @@ final class AppState: ObservableObject {
     // calling refresh(): the status query needs sudo and would delay logout/shutdown.
     // The mode may have been changed from a terminal.
     func stopForQuit() {
-        guard cliInstalled, let cfg = Self.readConfig(), Self.runMode(cfg) == "app" else { return }
+        guard installed, let cfg = Self.readConfig(), Self.runMode(cfg) == "app" else { return }
         CLI.off(keepIntent: true)
         CLI.unwatch()
     }
