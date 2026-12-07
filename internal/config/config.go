@@ -71,16 +71,18 @@ func NormalizeDomains(in []string) []string {
 // original entries that were dropped as invalid. Empty entries and duplicates
 // are skipped silently and are not reported as rejected.
 func SplitDomains(in []string) (valid, rejected []string) {
-	seen := map[string]bool{}
+	seen, seenRejected := map[string]bool{}, map[string]bool{}
 	for _, raw := range in {
-		d := strings.ToLower(strings.TrimSpace(raw))
+		trimmed := strings.TrimSpace(raw)
+		d := strings.ToLower(trimmed)
 		d = strings.TrimPrefix(d, "*.")
 		d = strings.TrimPrefix(d, ".")
-		if d == "" || seen[d] {
+		if trimmed == "" || seen[d] || seenRejected[trimmed] {
 			continue
 		}
-		if !ValidDomain(d) {
-			rejected = append(rejected, strings.TrimSpace(raw))
+		if d == "" || !ValidDomain(d) {
+			seenRejected[trimmed] = true
+			rejected = append(rejected, trimmed)
 			continue
 		}
 		seen[d] = true

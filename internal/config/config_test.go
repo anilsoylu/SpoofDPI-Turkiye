@@ -229,12 +229,12 @@ func TestSaveWritesEmptyDomainsNotNull(t *testing.T) {
 func TestSplitDomains(t *testing.T) {
 	valid, rejected := SplitDomains([]string{
 		" Discord.com ", "*.discord.gg", "discord.com", "", "  ",
-		"foo", " evil.com;rm ", "a b.com",
+		"foo", " evil.com;rm ", "a b.com", "foo", "*.",
 	})
 	if want := []string{"discord.com", "discord.gg"}; !reflect.DeepEqual(valid, want) {
 		t.Errorf("valid: want %v, got %v", want, valid)
 	}
-	if want := []string{"foo", "evil.com;rm", "a b.com"}; !reflect.DeepEqual(rejected, want) {
+	if want := []string{"foo", "evil.com;rm", "a b.com", "*."}; !reflect.DeepEqual(rejected, want) {
 		t.Errorf("rejected: want %v, got %v", want, rejected)
 	}
 }

@@ -14,6 +14,8 @@ import (
 //	desynced ClientHello (handshake hangs until the 15s timeout), while a plain
 //	relay or direct connection returns 200 in about 0.2s.
 //
+// An exclude only matters when its parent domain is in the hostlist; the
+// default Discord list no longer has discordapp.net, but users may add it.
 // Keep the list narrow: a blocked host must never get this exemption.
 var DesyncExcludes = []string{
 	"dl2.discordapp.net",
