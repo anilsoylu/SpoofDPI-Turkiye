@@ -3,7 +3,7 @@ set -euo pipefail
 
 BIN_NAME="spoofdpi-tr"
 
-# Sistem dosyası yolları (internal/macos ile birebir aynı).
+# System paths (checked against internal/macos by internal/contracts).
 HELPER_PATH="/usr/local/libexec/spoofdpi-tr-helper"
 SUDOERS_PATH="/etc/sudoers.d/spoofdpi-tr"
 ANCHOR_PATH="/etc/pf.anchors/spoofdpi-tr" # legacy
@@ -14,6 +14,7 @@ LAUNCHD_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.plist"
 LAUNCHD_ID="com.spoofdpi-tr"
 BOOT_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.boot.plist"
 PF_CONF="/etc/pf.conf"
+WATCH_PID="/var/run/spoofdpi-tr-watch.pid"
 SPOOF_DIR="$HOME/.spoofdpi-tr"
 
 # Platform kontrolü — yalnızca macOS.
@@ -73,7 +74,7 @@ fi
 
 # Sistem dosyalarını sil. Eski anchor dosyası yalnızca pf güvenliyse silinir.
 sudo rm -f "$HELPER_PATH" "$SUDOERS_PATH" "$LAUNCHD_PATH" "$BOOT_PATH" 2>/dev/null || true
-sudo rm -f /var/log/spoofdpi-tr-*.log /var/run/spoofdpi-tr-watch.pid 2>/dev/null || true
+sudo rm -f /var/log/spoofdpi-tr-*.log "$WATCH_PID" 2>/dev/null || true
 if [ "$anchor_safe_to_remove" -eq 1 ]; then
   sudo rm -f "$ANCHOR_PATH" 2>/dev/null || true
 fi

@@ -1,8 +1,7 @@
 # GoReleaser yapılandırması — https://goreleaser.com
 # Yalnızca yönetici (manager) binary'sini (spoofdpi-tr) derler.
 # tpws motoru burada DEĞİLDİR — install.sh onu kaynaktan derler (bol-van/zapret).
-# Asset isimleri install.sh'ın beklediği desenle BİREBİR eşleşmeli:
-#   spoofdpi-tr_<version>_darwin_<arch>.tar.gz   (arch: arm64 | x86_64)
+# Asset name and archive layout are checked against install.sh by internal/contracts.
 version: 2
 
 project_name: spoofdpi-tr
@@ -31,7 +30,6 @@ archives:
     name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}'
     formats:
       - tar.gz
-    # Binary arşiv kökünde (wrap_in_directory yok) — install.sh "$TMP/spoofdpi-tr" bekler.
     wrap_in_directory: false
     files:
       - LICENSE

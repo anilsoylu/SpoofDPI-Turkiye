@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 )
 
-// ZapretRepo, tpws motorunun derlendiği kaynaktır. install.sh içindeki
-// ZAPRET_REPO ile aynı değeri taşır; biri değişirse diğeri de güncellenmeli.
+// ZapretRepo is the source tpws is built from (pinned against install.sh by internal/contracts).
 const ZapretRepo = "https://github.com/bol-van/zapret"
 
 // BuildFromSource, zapret'i sığ klonlayıp `make mac` ile derler ve çıkan tpws
