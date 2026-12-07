@@ -230,13 +230,17 @@ func runStatus() error {
 	fmt.Printf("Domain : %d\n", len(cfg.Domains))
 	fmt.Printf("tpws   : %v\n", engine.IsInstalled())
 	if installedSystemFiles() {
-		out, _ := macos.Status()
+		out, err := macos.Status()
 		fmt.Print(strings.TrimRight(out, "\n") + "\n")
-		protection := "kapali"
-		if macos.ProtectionOn(out) {
-			protection = "acik"
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hata: durum okunamadı: %v\n", err)
+		} else {
+			protection := "kapali"
+			if macos.ProtectionOn(out) {
+				protection = "acik"
+			}
+			fmt.Printf("Koruma : %s\n", protection)
 		}
-		fmt.Printf("Koruma : %s\n", protection)
 	} else {
 		fmt.Println("Kurulum: yok (install gerekli)")
 	}
@@ -425,11 +429,20 @@ func runUpgradeHelper() error {
 		fmt.Println("✓ helper güncel.")
 		return nil
 	}
+	wasRunning := macos.IsRunning()
 	fmt.Println("Helper güncelleniyor — yönetici parolası istenebilir (tek seferlik)...")
 	if err := macos.RefreshHelper(string(pfConf)); err != nil {
 		return fmt.Errorf("helper yenilenemedi: %w", err)
 	}
 	fmt.Println("✓ helper güncellendi.")
+	// Servis çalışıyorsa yeni helper'la yeniden başlat (anchor/resolver yenilenir).
+	if wasRunning {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		return refreshIfRunning(cfg)
+	}
 	return nil
 }
 
