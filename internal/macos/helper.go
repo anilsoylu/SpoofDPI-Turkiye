@@ -68,12 +68,14 @@ EOF
 }
 
 # valid_domain, $1'i küçük harfe çevirip YALNIZCA geçerli bir DNS adıysa
-# (en az iki etiket; slash, nokta-dizisi, baştaki/sondaki tire yok) yazdırır.
+# (en az iki etiket; slash, nokta-dizisi, baştaki/sondaki tire yok; etiket en
+# fazla 63, tüm ad en fazla 253 karakter) yazdırır.
 # HOSTLIST kullanıcı tarafından yazılabilir (güvenilmez); sonuç dosya adı olur.
 valid_domain() {
   local d re
-  re='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+  re='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
   d="$(printf '%%s' "$1" | tr 'A-Z' 'a-z')"
+  [ "${#d}" -le 253 ] || return 1
   [[ "$d" =~ $re ]] || return 1
   printf '%%s' "$d"
 }
@@ -124,11 +126,15 @@ sync_resolvers() {
   flush_dns
 }
 
-has_managed_resolver() {
-  local f
-  for f in "$RESOLVER_DIR"/*; do
-    is_managed "$f" && return 0
-  done
+# has_listed_resolver, hostlist'teki en az bir geçerli domain için
+# $RESOLVER_DIR/<domain> düz dosyası varsa (bizim ya da kullanıcının) doğrudur.
+has_listed_resolver() {
+  local line d
+  [ -r "$HOSTLIST" ] || return 1
+  while read -r line || [ -n "$line" ]; do
+    d="$(valid_domain "$line")" || continue
+    [ -f "$RESOLVER_DIR/$d" ] && return 0
+  done < "$HOSTLIST"
   return 1
 }
 
@@ -273,7 +279,17 @@ case "$cmd" in
     if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
       echo "port 1-65535 araliginda olmali: $port" >&2; exit 2
     fi
+    # Sıra önemli: 443 yönlendirmesi EN SON yüklenir. Daemon dinlemeden
+    # yönlendirme açık kalırsa tüm HTTPS kırılır; set -e ile önceki adımlardaki
+    # bir hata yönlendirmeyi hiç yüklemeden çıkar.
     write_plist "$port"
+    sync_resolvers
+    daemon_start "$port"
+    if ! verify_listen "$port"; then
+      echo "HATA: tpws ${port} portunu dinlemiyor (daemon baslatilamadi)." >&2
+      echo "Teshis: launchctl print system/${DAEMON_ID} ve /tmp/spoofdpi-tr-tpws.err.log" >&2
+      exit 1
+    fi
     # pfctl -f her çağrıda "Use of -f option..." bilgi satırını stderr'e basar;
     # bu gürültü CLI çıktısına ve menubar geri bildirimine sızardı. Hata
     # durumunda set -e zaten abort eder; sonraki verify_listen + status
@@ -281,11 +297,10 @@ case "$cmd" in
     pfctl -f "$PF_CONF" 2>/dev/null
     pfctl -e 2>/dev/null || true
     load_anchor "$port"
-    sync_resolvers
-    daemon_start "$port"
-    if ! verify_listen "$port"; then
-      echo "HATA: tpws ${port} portunu dinlemiyor (daemon baslatilamadi)." >&2
-      echo "Teshis: launchctl print system/${DAEMON_ID} ve /tmp/spoofdpi-tr-tpws.err.log" >&2
+    main_nat="$(pfctl -s nat 2>/dev/null || true)"
+    if ! grep -qF %[10]q <<<"$main_nat"; then
+      echo "HATA: /etc/pf.conf com.apple/* anchor'ina referans vermiyor; yonlendirme etkin degil." >&2
+      pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
       exit 1
     fi
     echo "spoofdpi-tr basladi (port ${port})"
@@ -324,8 +339,8 @@ case "$cmd" in
     else
       echo "pf-anchor: bos"
     fi
-    # DNS half: at least one managed split-DNS resolver file.
-    if has_managed_resolver; then
+    # DNS half: a resolver file exists for at least one listed domain.
+    if has_listed_resolver; then
       echo "dns: dolu"
     else
       echo "dns: bos"

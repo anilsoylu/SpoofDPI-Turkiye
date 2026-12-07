@@ -57,6 +57,13 @@ func TestHelperBashSyntax(t *testing.T) {
 // dosya adı olarak kullanılmadan önce süzüldüğünü gerçek bash'te sınar.
 func TestHelperValidDomain(t *testing.T) {
 	fn := bashFunc(t, testHelper(), "valid_domain")
+	label63 := strings.Repeat("a", 63)
+	// 3 x (63 + nokta) = 192; son etiket + ".c" ile 254 / 253 karaktere tamamla.
+	longName254 := strings.Repeat(label63+".", 3) + strings.Repeat("b", 60) + ".c"
+	longName253 := strings.Repeat(label63+".", 3) + strings.Repeat("b", 59) + ".c"
+	if len(longName254) != 254 || len(longName253) != 253 {
+		t.Fatalf("test verisi hatalı: %d %d", len(longName254), len(longName253))
+	}
 	cases := []struct{ in, want string }{
 		{"discord.com", "discord.com"},
 		{"DISCORD.COM", "discord.com"},
@@ -75,6 +82,11 @@ func TestHelperValidDomain(t *testing.T) {
 		{"a b.com", ""},
 		{"", ""},
 		{"x.com\nevil.com", ""},
+		// Etiket en fazla 63, tüm ad en fazla 253 karakter.
+		{label63 + ".com", label63 + ".com"},
+		{label63 + "a.com", ""},
+		{longName253, longName253},
+		{longName254, ""},
 	}
 	for _, c := range cases {
 		if got := runBashArg(t, fn, c.in); got != c.want {
@@ -122,16 +134,70 @@ func TestHelperSyncResolvers(t *testing.T) {
 		"RESOLVER_DIR=" + shellQuote(rdir) + "\nRESOLVER_MARKER=" + shellQuote(ResolverMarker) + "\nHOSTLIST=" + shellQuote(hostlist) + "\n" +
 		bashFunc(t, h, "valid_domain") + "\n" + bashFunc(t, h, "is_managed") + "\n" +
 		bashFunc(t, h, "remove_resolvers") + "\n" + bashFunc(t, h, "sync_resolvers") + "\n" +
-		bashFunc(t, h, "has_managed_resolver") + "\n" +
-		"flush_dns() { :; }\nsync_resolvers\nls \"$RESOLVER_DIR\"\nhas_managed_resolver && echo HAS\n" +
+		bashFunc(t, h, "has_listed_resolver") + "\n" +
+		"flush_dns() { :; }\nsync_resolvers\nls \"$RESOLVER_DIR\"\nhas_listed_resolver && echo HAS\n" +
 		// stop yolu: remove_resolvers " " yalnızca marker'lıları siler.
-		"echo --\nremove_resolvers \" \"\nls \"$RESOLVER_DIR\"\n(has_managed_resolver || echo NONE)\n"
+		"echo --\nremove_resolvers \" \"\nls \"$RESOLVER_DIR\"\n(has_listed_resolver && echo USER)\n"
 	parts := strings.SplitN(strings.Join(strings.Fields(runBash(t, script)), ","), ",--,", 2)
-	if len(parts) != 2 || parts[0] != "discord.com,mine.com,spaced.org,HAS" || parts[1] != "mine.com,NONE" {
+	if len(parts) != 2 || parts[0] != "discord.com,mine.com,spaced.org,HAS" || parts[1] != "mine.com,USER" {
 		t.Fatalf("resolver çıktısı beklenmedik: %q", parts)
 	}
 	if mine, _ := os.ReadFile(filepath.Join(rdir, "mine.com")); string(mine) != "nameserver 9.9.9.9\n" {
 		t.Errorf("kullanıcının resolver dosyası değişti: %q", mine)
+	}
+}
+
+// TestHelperDNSStatusCountsUserFile, status'un "dns:" satırının hostlist'teki
+// bir domain için kullanıcıya ait (marker'sız) resolver dosyasını da saydığını,
+// listede olmayan dosyayı saymadığını doğrular.
+func TestHelperDNSStatusCountsUserFile(t *testing.T) {
+	h := testHelper()
+	dir := t.TempDir()
+	rdir := filepath.Join(dir, "resolver")
+	if err := os.MkdirAll(rdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostlist := filepath.Join(dir, "hostlist.txt")
+	if err := os.WriteFile(hostlist, []byte("mine.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func(file string) string {
+		if file != "" {
+			if err := os.WriteFile(filepath.Join(rdir, file), []byte("nameserver 9.9.9.9\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return strings.TrimSpace(runBash(t, "RESOLVER_DIR="+shellQuote(rdir)+"\nHOSTLIST="+shellQuote(hostlist)+"\n"+
+			bashFunc(t, h, "valid_domain")+"\n"+bashFunc(t, h, "has_listed_resolver")+"\n"+
+			"if has_listed_resolver; then echo dolu; else echo bos; fi\n"))
+	}
+	if got := run("other.com"); got != "bos" {
+		t.Errorf("listede olmayan dosya sayılmamalı: %q", got)
+	}
+	if got := run("mine.com"); got != "dolu" {
+		t.Errorf("kullanıcının listedeki dosyası sayılmalı: %q", got)
+	}
+}
+
+// TestHelperStartOrder, 443 yönlendirmesinin EN SON yüklendiğini doğrular:
+// daemon dinlemeden yönlendirme açık kalırsa tüm HTTPS kırılır.
+func TestHelperStartOrder(t *testing.T) {
+	s := testHelper()
+	from, to := strings.Index(s, "  start)"), strings.Index(s, "  stop)")
+	if from < 0 || to < from {
+		t.Fatalf("start dalı bulunamadı: from=%d to=%d", from, to)
+	}
+	start := s[from:to]
+	prev := -1
+	for _, step := range []string{`write_plist "$port"`, "sync_resolvers", `daemon_start "$port"`, `verify_listen "$port"`, `pfctl -f "$PF_CONF"`, "pfctl -e", `load_anchor "$port"`, "pfctl -s nat"} {
+		i := strings.Index(start, step)
+		if i < 0 || i < prev {
+			t.Fatalf("start sırası bozuk: %q (idx %d, önceki %d)", step, i, prev)
+		}
+		prev = i
+	}
+	if !strings.Contains(start[prev:], `pfctl -a "$PF_ANCHOR" -F all`) || !strings.Contains(start[prev:], "exit 1") {
+		t.Error("com.apple referansı yoksa anchor boşaltılıp exit 1 olmalı")
 	}
 }
 
@@ -256,7 +322,7 @@ func TestHelperNewAnchorAndRules(t *testing.T) {
 func TestHelperResolverSafety(t *testing.T) {
 	s := testHelper()
 	for _, want := range []string{
-		`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`,
+		`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`,
 		`RESOLVER_MARKER="# managed by spoofdpi-tr"`,
 		"nameserver 1.1.1.1",
 		"nameserver 1.0.0.1",
