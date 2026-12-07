@@ -67,7 +67,9 @@ enum CLI {
     static func on() -> (out: String, ok: Bool) { run(["on"]) }
 
     @discardableResult
-    static func off() -> (out: String, ok: Bool) { run(["off"]) }
+    static func off(keepIntent: Bool = false) -> (out: String, ok: Bool) {
+        run(keepIntent ? ["off", "--keep-intent"] : ["off"])
+    }
 
     @discardableResult
     static func add(_ domain: String) -> (out: String, ok: Bool) { run(["add", domain]) }
