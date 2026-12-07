@@ -19,7 +19,7 @@ func TestHelperStaleContent(t *testing.T) {
 }
 
 func TestRefreshHelperScript(t *testing.T) {
-	s := refreshHelperScript()
+	s := refreshHelperScript("# clean\n")
 	for _, want := range []string{
 		"cat > \"" + HelperPath + "\"",
 		"chown root:wheel \"" + HelperPath + "\"",

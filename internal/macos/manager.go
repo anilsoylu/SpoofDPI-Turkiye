@@ -31,6 +31,19 @@ func IsRunning() bool {
 	return strings.Contains(string(out), "tpws: calisiyor")
 }
 
+// ProtectionOn, helper status çıktısına göre korumanın gerçekten açık olup
+// olmadığını döndürür: tpws çalışıyor, PF anchor dolu VE split-DNS dosyaları
+// yerinde olmalı; biri eksikse 443 ya bypasssız akar, ya hiç akmaz ya da DNS
+// sahte IP döner. (IsRunning yalnızca tpws'i sorar.)
+func ProtectionOn(statusOut string) bool {
+	for _, want := range []string{"tpws: calisiyor", "pf-anchor: dolu", "dns: dolu"} {
+		if !strings.Contains(statusOut, want) {
+			return false
+		}
+	}
+	return true
+}
+
 // On, helper'ı parolasız sudo ile çağırarak servisi başlatır (PF + tpws daemon).
 // Önce domainleri tpws'in okuyacağı hostlist dosyasına yazar, sonra helper'ı
 // çağırır. Daemon, plist'teki --hostlist yolundan domainleri DOSYADAN okur;
@@ -67,7 +80,10 @@ func Status() (string, error) {
 // çalıştırılacak kök kurulum bash betiğini üretir. Bu betik:
 //   - helper'ı /usr/local/libexec'e yazar (root:wheel 0755)
 //   - sudoers kuralını yazar (0440, visudo -cf ile doğrular)
-//   - pf.conf'u yamar (anchor satırları)
+//   - eski sürümden kalan pf.conf yamasını temizler (bkz. legacyPFCleanupScript)
+//
+// pf.conf ARTIK yamalanmaz: kurallar com.apple/spoofdpi-tr anchor'ına helper
+// tarafından yüklenir.
 //
 // PLIST TEK KAYNAK (#2): LaunchDaemon plist'i bu betik YAZMAZ. Plist'in TEK
 // üreticisi helper'ın write_plist'idir; install sonrası çağrılan
@@ -77,7 +93,7 @@ func Status() (string, error) {
 // Betik, gömülü heredoc'lar üzerinden dosya içeriklerini taşır; çağıran taraf
 // bunu `osascript -e 'do shell script "..." with administrator privileges'` ile
 // çalıştırır. Bu fonksiyon SAFtır (yalnızca metin üretir).
-func InstallScript(patchedPFConf string, tpwsBin string, sudoUser string) string {
+func InstallScript(pfConf string, tpwsBin string, sudoUser string) string {
 	helper := HelperScript(tpwsBin, engine.HostlistPath(), engine.ExcludePath())
 	sudoers := SudoersRule(sudoUser)
 
@@ -97,8 +113,8 @@ func InstallScript(patchedPFConf string, tpwsBin string, sudoUser string) string
 	fmt.Fprintf(&b, "visudo -cf %q\n", tmpSudoers)
 	fmt.Fprintf(&b, "mv %q %q\n", tmpSudoers, SudoersPath)
 
-	// pf.conf yaması
-	writeHeredoc(&b, PFConfPath, patchedPFConf)
+	// Eski sürümün pf.conf yaması + anchor dosyası (varsa)
+	b.WriteString(legacyPFCleanupScript(pfConf))
 
 	// LaunchDaemon dizininin var olduğundan emin ol (plist'i helper yazacak).
 	fmt.Fprintf(&b, "mkdir -p %q\n", filepath.Dir(LaunchDaemonPath))
@@ -109,18 +125,9 @@ func InstallScript(patchedPFConf string, tpwsBin string, sudoUser string) string
 // UninstallScript, uninstall için TEK osascript admin bloğunda çalışacak betiği
 // üretir. SAFtır (yalnızca metin üretir).
 //
-// BOOT GÜVENLİĞİ (#1): pf.conf'ta `load anchor ... from <ANCHOR_PATH>` satırı
-// varken anchor dosyasını silmek, boot'ta pfctl -f /etc/pf.conf'un BAŞARISIZ
-// olmasına yol açar (dangling load anchor → kural yüklenemez → internet bozulur).
-// Bu yüzden SIRA katıdır ve pfctl hatası YUTULMAZ:
-//
-//  1. pf.conf'tan anchor satırlarını çıkar (yeni içerik yazılır).
-//  2. pfctl -f /etc/pf.conf çalıştır ve BAŞARISINI doğrula.
-//  3. SADECE (2) başarılıysa anchor dosyasını sil. pfctl -f başarısızsa anchor
-//     dosyası KORUNUR (load anchor hâlâ geçerli kalır) ve hata raporlanır.
-//
-// LaunchDaemon/helper/sudoers silinmesi pf'den bağımsızdır ve her durumda yapılır.
-func UninstallScript(unpatchedPFConf string) string {
+// Helper `stop` com.apple/spoofdpi-tr anchor'ını boşaltır ve resolver
+// dosyalarını siler; eski sürümden kalan pf.conf yaması da temizlenir.
+func UninstallScript(pfConf string) string {
 	var b strings.Builder
 	// Hata olsa bile betiğin geri kalanı kontrollü ilerlesin; pfctl başarısını
 	// AÇIKÇA bayrakla izleriz (|| true ile yutmadan).
@@ -129,22 +136,43 @@ func UninstallScript(unpatchedPFConf string) string {
 	// Daemon'u durdur (best-effort; pf güvenliğini etkilemez).
 	fmt.Fprintf(&b, "%q stop 2>/dev/null\n", HelperPath)
 
-	// 1. pf.conf'u anchor satırları olmadan yeniden yaz.
-	writeHeredoc(&b, PFConfPath, unpatchedPFConf)
-
-	// 2. pf.conf'u yeniden yükle ve sonucu izle. BAŞARISIZ olursa anchor dosyasını
-	//    SİLME (dangling load anchor önlenir) ve net bir hata raporla.
-	fmt.Fprintf(&b, "if pfctl -f %q; then\n", PFConfPath)
-	//    3. SADECE başarılıysa anchor dosyasını sil.
-	fmt.Fprintf(&b, "  rm -f %q\n", AnchorPath)
-	b.WriteString("else\n")
-	fmt.Fprintf(&b, "  echo \"HATA: pfctl -f %s basarisiz — anchor dosyasi (%s) KORUNDU; pf.conf butunlugu icin manuel kontrol gerekli.\" >&2\n", PFConfPath, AnchorPath)
-	b.WriteString("fi\n")
+	b.WriteString(legacyPFCleanupScript(pfConf))
 
 	// LaunchDaemon, helper ve sudoers'ı sil (pf'den bağımsız; her durumda).
 	for _, p := range []string{LaunchDaemonPath, HelperPath, SudoersPath} {
 		fmt.Fprintf(&b, "rm -f %q\n", p)
 	}
+	return b.String()
+}
+
+// legacyPFCleanupScript, eski sürümün pf.conf'a eklediği anchor satırlarını ve
+// /etc/pf.anchors/spoofdpi-tr dosyasını temizleyen betik parçasını üretir
+// (pf.conf'ta eski satır yoksa boş döner). install, upgrade-helper ve
+// uninstall paylaşır; yan etkisizdir (metin üretir). `set -e` altında da,
+// `set +e` altında da güvenlidir.
+//
+// BOOT GÜVENLİĞİ (#1): pf.conf'ta `load anchor ... from <AnchorPath>` satırı
+// varken anchor dosyasını silmek, boot'ta pfctl -f /etc/pf.conf'un BAŞARISIZ
+// olmasına yol açar (dangling load anchor → kural yüklenemez → internet bozulur).
+// Bu yüzden SIRA katıdır ve pfctl hatası YUTULMAZ:
+//
+//  1. pf.conf'tan anchor satırlarını çıkar (yeni içerik yazılır).
+//  2. pfctl -f /etc/pf.conf çalıştır ve BAŞARISINI doğrula.
+//  3. SADECE (2) başarılıysa anchor dosyasını sil. pfctl -f başarısızsa anchor
+//     dosyası KORUNUR (load anchor hâlâ geçerli kalır) ve hata raporlanır.
+func legacyPFCleanupScript(pfConf string) string {
+	if !HasLegacyAnchor(pfConf) {
+		return ""
+	}
+	var b strings.Builder
+	writeHeredoc(&b, PFConfPath, PFConfWithoutAnchor(pfConf))
+	fmt.Fprintf(&b, "if pfctl -f %q; then\n", PFConfPath)
+	fmt.Fprintf(&b, "  rm -f %q\n", AnchorPath)
+	// Eski anchor'daki bellekte yüklü kurallar da boşalsın.
+	fmt.Fprintf(&b, "  pfctl -a %q -F all 2>/dev/null\n", AnchorName)
+	b.WriteString("else\n")
+	fmt.Fprintf(&b, "  echo \"HATA: pfctl -f %s basarisiz — anchor dosyasi (%s) KORUNDU; pf.conf butunlugu icin manuel kontrol gerekli.\" >&2\n", PFConfPath, AnchorPath)
+	b.WriteString("fi\n")
 	return b.String()
 }
 

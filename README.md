@@ -17,7 +17,9 @@ Yalnızca seçtiğiniz domainler etkilenir (örn. Discord); geri kalan tüm traf
 #### Nasıl çalışır?
 
 - **Motor: tpws** — açık kaynak ([bol-van/zapret](https://github.com/bol-van/zapret)) bir DPI-bypass motoru. Kurulum sırasında **kaynaktan derlenir** (`git clone --depth 1 zapret` → `make mac`) ve `~/.spoofdpi-tr/bin/tpws` altına yerleştirilir. İndirilmiş hazır binary kullanılmaz.
-- **macOS PF transparan redirect** — PF, 443 trafiğini tpws'in dinlediği porta (varsayılan **988**) yönlendirir. TLS şifresi çözülmez; TLS `ClientHello` bölme noktalarından parçalanır ve out-of-band bayt ile gönderilir (`--split-pos=2 --oob=tls`) — böylece DPI, SNI'yi yeniden birleştirip göremez.
+- **macOS PF transparan redirect** — PF, 443 trafiğini tpws'in dinlediği porta (varsayılan **988**) yönlendirir. TLS şifresi çözülmez; TLS `ClientHello` bölme noktalarından parçalanır ve out-of-band bayt ile gönderilir (`--split-pos=2 --oob=tls`) — böylece DPI, SNI'yi yeniden birleştirip göremez. Kurallar Apple'ın kendi anchor'ının altına (`com.apple/spoofdpi-tr`) yüklenir; `/etc/pf.conf` artık yamalanmaz.
+- **Split DNS** — hostlist'teki her domain için `/etc/resolver/<domain>` dosyası yazılır (macOS yerel split DNS); yalnızca bu domainler 1.1.1.1 / 1.0.0.1'e sorulur, böylece ISP/router DNS'in verdiği sahte IP atlanır. Dosyalar `# managed by spoofdpi-tr` işaretiyle başlar; işaretsiz (sizin) dosyalara dokunulmaz.
+- **Güncelleme sonrası** — eski sürümden güncelliyorsanız bir kez `spoofdpi-tr upgrade-helper` çalıştırın (eski `pf.conf` yamasını da temizler).
 - **Seçici** — yalnızca hostlist'teki domainler desync edilir; gerisi pass-through (etkilenmez).
 - **Tek seferlik admin** — kurulumda bir kez yönetici onayı (parolasız helper + sudoers) verilir; sonrasında `on` / `off` parolasız çalışır.
 - **Port çakışmaz** — varsayılan port 988, Expo ve benzeri geliştirici araçlarıyla çakışmaz; istediğiniz portu seçebilirsiniz.
@@ -79,7 +81,7 @@ Binary kuruluysa alternatif:
 spoofdpi-tr uninstall
 ```
 
-Kaldırma; helper'ı durdurur, `pf.conf`'u eski haline getirir ve sudoers / helper / anchor / LaunchDaemon dosyalarıyla `~/.spoofdpi-tr` dizinini (tpws binary dahil) siler.
+Kaldırma; helper'ı durdurur, anchor'ı boşaltır, `/etc/resolver` dosyalarımızı siler (eski sürümden kalan `pf.conf` yamasını da geri alır) ve sudoers / helper / LaunchDaemon dosyalarıyla `~/.spoofdpi-tr` dizinini (tpws binary dahil) siler.
 
 #### Güvenlik notları
 
@@ -109,7 +111,9 @@ Only the domains you choose are affected (e.g. Discord); all other traffic flows
 #### How it works
 
 - **Engine: tpws** — an open-source DPI-bypass engine ([bol-van/zapret](https://github.com/bol-van/zapret)). It is **built from source** during installation (`git clone --depth 1 zapret` → `make mac`) and placed at `~/.spoofdpi-tr/bin/tpws`. No prebuilt binary is downloaded.
-- **macOS PF transparent redirect** — PF redirects port 443 traffic to the port tpws listens on (default **988**). TLS is never decrypted; the TLS `ClientHello` is fragmented at split points and sent with an out-of-band byte (`--split-pos=2 --oob=tls`) so the DPI cannot reassemble the SNI.
+- **macOS PF transparent redirect** — PF redirects port 443 traffic to the port tpws listens on (default **988**). TLS is never decrypted; the TLS `ClientHello` is fragmented at split points and sent with an out-of-band byte (`--split-pos=2 --oob=tls`) so the DPI cannot reassemble the SNI. The rules are loaded under Apple's own anchor (`com.apple/spoofdpi-tr`); `/etc/pf.conf` is no longer patched.
+- **Split DNS** — for every hostlist domain a `/etc/resolver/<domain>` file is written (native macOS split DNS); only those domains are resolved via 1.1.1.1 / 1.0.0.1, so the fake IP returned by the ISP/router DNS is bypassed. Files start with a `# managed by spoofdpi-tr` marker; files without it (yours) are never touched.
+- **After updating** — when upgrading from an older version, run `spoofdpi-tr upgrade-helper` once (it also removes the old `pf.conf` patch).
 - **Selective** — only domains in the hostlist are desynced; everything else passes through unaffected.
 - **One-time admin** — installation asks for admin approval once (passwordless helper + sudoers); afterwards `on` / `off` run without a password.
 - **No port conflicts** — the default port 988 does not collide with Expo and similar developer tools; you can pick any port.
@@ -171,7 +175,7 @@ If the binary is already installed, you can also run:
 spoofdpi-tr uninstall
 ```
 
-Uninstall stops the helper, restores `pf.conf`, and removes the sudoers / helper / anchor / LaunchDaemon files along with the `~/.spoofdpi-tr` directory (including the tpws binary).
+Uninstall stops the helper, flushes the anchor, removes our `/etc/resolver` files (and reverts any `pf.conf` patch left by an older version), and removes the sudoers / helper / LaunchDaemon files along with the `~/.spoofdpi-tr` directory (including the tpws binary).
 
 #### Security notes
 

@@ -6,7 +6,10 @@ BIN_NAME="spoofdpi-tr"
 # Sistem dosyası yolları (internal/macos ile birebir aynı).
 HELPER_PATH="/usr/local/libexec/spoofdpi-tr-helper"
 SUDOERS_PATH="/etc/sudoers.d/spoofdpi-tr"
-ANCHOR_PATH="/etc/pf.anchors/spoofdpi-tr"
+ANCHOR_PATH="/etc/pf.anchors/spoofdpi-tr" # legacy
+PF_ANCHOR="com.apple/spoofdpi-tr"
+RESOLVER_DIR="/etc/resolver"
+RESOLVER_MARKER="# managed by spoofdpi-tr"
 LAUNCHD_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.plist"
 LAUNCHD_ID="com.spoofdpi-tr"
 PF_CONF="/etc/pf.conf"
@@ -21,7 +24,7 @@ fi
 echo "SpoofDPI Türkiye kaldırılıyor..."
 
 # Yöntem 1: binary PATH'teyse kendi kendine temizlesin (-y ile onay atlama).
-# Bu, pf.conf'tan anchor'ı çıkarır, helper/sudoers/anchor/LaunchDaemon'u siler
+# Bu, anchor'ı boşaltır, split-DNS dosyalarını ve helper/sudoers/LaunchDaemon'u siler
 # ve ~/.spoofdpi-tr dizinini (tpws binary dahil) kaldırır.
 if command -v "$BIN_NAME" &>/dev/null; then
   "$BIN_NAME" uninstall -y
@@ -36,12 +39,23 @@ echo "Binary bulunamadı — manuel temizlik (yönetici parolası istenebilir)..
 sudo launchctl bootout system "$LAUNCHD_PATH" 2>/dev/null \
   || sudo launchctl unload -w "$LAUNCHD_PATH" 2>/dev/null || true
 
-# pf.conf'tan anchor satırlarımızı çıkar ve pf'yi yeniden yükle.
-# BOOT GÜVENLİĞİ (#1): anchor dosyasını YALNIZCA pfctl -f başarılıysa sil.
+# Anchor'ı boşalt (bellekteki kurallar) ve split-DNS dosyalarını sil. Yalnızca
+# marker'lı ("# managed by spoofdpi-tr") dosyalar bizimdir.
+sudo pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
+for f in "$RESOLVER_DIR"/*; do
+  if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(head -n 1 "$f")" = "$RESOLVER_MARKER" ]; then
+    sudo rm -f "$f"
+  fi
+done
+sudo dscacheutil -flushcache 2>/dev/null || true
+sudo killall -HUP mDNSResponder 2>/dev/null || true
+
+# Eski sürümden kalan pf.conf yaması: satırlarımızı çıkar ve pf'yi yeniden yükle.
+# BOOT GÜVENLİĞİ (#1): eski anchor dosyasını YALNIZCA pfctl -f başarılıysa sil.
 # `load anchor ... from $ANCHOR_PATH` satırı pf.conf'tan çıkmadan veya pfctl
 # başarısızken anchor dosyası silinirse boot'ta pf yüklemesi kırılır.
 anchor_safe_to_remove=1
-if [ -f "$PF_CONF" ]; then
+if [ -f "$PF_CONF" ] && grep -q '"spoofdpi-tr"' "$PF_CONF"; then
   sudo sed -i '' \
     -e '/^[[:space:]]*rdr-anchor[[:space:]]*"spoofdpi-tr"/d' \
     -e '/^[[:space:]]*anchor[[:space:]]*"spoofdpi-tr"/d' \
@@ -53,7 +67,7 @@ if [ -f "$PF_CONF" ]; then
   fi
 fi
 
-# Sistem dosyalarını sil. Anchor dosyası yalnızca pf güvenliyse silinir.
+# Sistem dosyalarını sil. Eski anchor dosyası yalnızca pf güvenliyse silinir.
 sudo rm -f "$HELPER_PATH" "$SUDOERS_PATH" "$LAUNCHD_PATH" 2>/dev/null || true
 if [ "$anchor_safe_to_remove" -eq 1 ]; then
   sudo rm -f "$ANCHOR_PATH" 2>/dev/null || true

@@ -171,15 +171,11 @@ func runInstall(args []string) error {
 	return nil
 }
 
-// installSystemFiles, yamalanmış pf.conf, plist, helper ve sudoers'ı tek admin
-// diyaloğuyla yerleştirir.
+// installSystemFiles, helper ve sudoers'ı tek admin diyaloğuyla yerleştirir;
+// eski sürümün pf.conf yaması varsa aynı diyalogda temizler.
 func installSystemFiles(cfg *config.Config) error {
-	// Mevcut pf.conf'u oku ve yama hazırla.
-	orig, err := os.ReadFile(macos.PFConfPath)
-	if err != nil {
-		return fmt.Errorf("%s okunamadı: %w", macos.PFConfPath, err)
-	}
-	patched := macos.PFConfWithAnchor(string(orig))
+	// Eski yama temizliği için mevcut pf.conf (okunamazsa temizlik atlanır).
+	pfConf, _ := os.ReadFile(macos.PFConfPath)
 
 	user, err := macos.CurrentUser()
 	if err != nil {
@@ -190,7 +186,7 @@ func installSystemFiles(cfg *config.Config) error {
 
 	// Plist'i install betiği YAZMAZ; install sonrası macos.On() çağrısı
 	// `helper start <port>` ile plist'i TEK KAYNAK olarak üretir (#2).
-	script := macos.InstallScript(patched, tpwsBin, user)
+	script := macos.InstallScript(string(pfConf), tpwsBin, user)
 	fmt.Println("\nSistem dosyaları yükleniyor — yönetici parolası istenebilir (tek seferlik)...")
 	return macos.RunAdmin(script, "SpoofDPI Türkiye kurulum izni")
 }
@@ -236,6 +232,11 @@ func runStatus() error {
 	if installedSystemFiles() {
 		out, _ := macos.Status()
 		fmt.Print(strings.TrimRight(out, "\n") + "\n")
+		protection := "kapali"
+		if macos.ProtectionOn(out) {
+			protection = "acik"
+		}
+		fmt.Printf("Koruma : %s\n", protection)
 	} else {
 		fmt.Println("Kurulum: yok (install gerekli)")
 	}
@@ -358,10 +359,9 @@ func runUninstall(args []string) error {
 		}
 	}
 
-	// pf.conf'tan anchor'ı çıkar (mevcut içerikten).
+	// Eski pf.conf yaması (varsa) mevcut içerikten çıkarılır.
 	if data, err := os.ReadFile(macos.PFConfPath); err == nil {
-		unpatched := macos.PFConfWithoutAnchor(string(data))
-		script := macos.UninstallScript(unpatched)
+		script := macos.UninstallScript(string(data))
 		fmt.Println("Sistem dosyaları kaldırılıyor — yönetici parolası istenebilir...")
 		if err := macos.RunAdmin(script, "SpoofDPI Türkiye kaldırma izni"); err != nil {
 			fmt.Fprintf(os.Stderr, "uyarı: sistem temizliği hatası: %v\n", err)
@@ -413,19 +413,20 @@ func runUpdateEngine() error {
 // runUpgradeHelper, diskteki helper güncel şablondan sapmışsa TEK yönetici
 // diyaloğuyla yeniler. Eski helper'la durum tespiti kör kalır (pf kapalıyken
 // bile "açık" raporu) ve stop sonrası açılış temizliği yapılmaz; yenileme
-// bunları kalıcı düzeltir. Yollar/ID'ler sabit olduğundan yalnızca helper
-// dosyası yazılır (sudoers/pf.conf/plist'e dokunulmaz).
+// bunları kalıcı düzeltir. Eski sürümün pf.conf yaması varsa aynı diyalogda
+// temizlenir (sudoers/plist'e dokunulmaz).
 func runUpgradeHelper() error {
 	stale, err := macos.HelperStale()
 	if err != nil {
 		return fmt.Errorf("helper okunamadı — önce 'spoofdpi-tr install' çalıştırın: %w", err)
 	}
-	if !stale {
+	pfConf, _ := os.ReadFile(macos.PFConfPath)
+	if !stale && !macos.HasLegacyAnchor(string(pfConf)) {
 		fmt.Println("✓ helper güncel.")
 		return nil
 	}
 	fmt.Println("Helper güncelleniyor — yönetici parolası istenebilir (tek seferlik)...")
-	if err := macos.RefreshHelper(); err != nil {
+	if err := macos.RefreshHelper(string(pfConf)); err != nil {
 		return fmt.Errorf("helper yenilenemedi: %w", err)
 	}
 	fmt.Println("✓ helper güncellendi.")

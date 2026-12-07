@@ -1,9 +1,139 @@
 package macos
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// testHelper, sabit yollarla üretilmiş helper metnini döndürür.
+func testHelper() string {
+	return HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
+}
+
+// bashFunc, helper metninden "<name>() {" ile başlayıp ilk satır başındaki "}"
+// ile biten fonksiyon gövdesini çıkarır.
+func bashFunc(t *testing.T, script, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)\n(` + regexp.QuoteMeta(name) + `\(\) \{\n.*?\n\})\n`).FindStringSubmatch(script)
+	if m == nil {
+		t.Fatalf("helper'da %s fonksiyonu bulunamadı", name)
+	}
+	return m[1]
+}
+
+func runBash(t *testing.T, script string) string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	out, err := exec.Command(bash, "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash hata: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// TestHelperBashSyntax, üretilen helper'ın bash -n'den geçtiğini doğrular.
+func TestHelperBashSyntax(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	f := filepath.Join(t.TempDir(), "helper.sh")
+	if err := os.WriteFile(f, []byte(testHelper()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(bash, "-n", f).CombinedOutput(); err != nil {
+		t.Fatalf("bash -n: %v\n%s", err, out)
+	}
+}
+
+// TestHelperValidDomain, hostlist (kullanıcı yazılabilir, root okur) satırlarının
+// dosya adı olarak kullanılmadan önce süzüldüğünü gerçek bash'te sınar.
+func TestHelperValidDomain(t *testing.T) {
+	fn := bashFunc(t, testHelper(), "valid_domain")
+	cases := []struct{ in, want string }{
+		{"discord.com", "discord.com"},
+		{"DISCORD.COM", "discord.com"},
+		{"cdn.discordapp.com", "cdn.discordapp.com"},
+		{"a-b.co", "a-b.co"},
+		{"../../etc/x", ""},
+		{"a/b", ""},
+		{"a/b.com", ""},
+		{"foo", ""},
+		{"-x.com", ""},
+		{"x-.com", ""},
+		{"x..com", ""},
+		{".com", ""},
+		{"x.com.", ""},
+		{"..", ""},
+		{"a b.com", ""},
+		{"", ""},
+		{"x.com\nevil.com", ""},
+	}
+	for _, c := range cases {
+		if got := runBashArg(t, fn, c.in); got != c.want {
+			t.Errorf("valid_domain(%q)=%q, beklenen %q", c.in, got, c.want)
+		}
+	}
+}
+
+// runBashArg, valid_domain'i tek argümanla çağırır; reddedilirse "" döner.
+func runBashArg(t *testing.T, fn, arg string) string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	cmd := exec.Command(bash, "-c", fn+"\nvalid_domain \"$1\" || true", "bash", arg)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("bash hata: %v", err)
+	}
+	return string(out)
+}
+
+// TestHelperSyncResolvers, resolver senkronunu geçici dizinde çalıştırır:
+// geçerli domainler marker'lı dosya olur, hostile satırlar atlanır, kullanıcının
+// marker'sız dosyası ezilmez/silinmez, listeden çıkan bizim dosyamız silinir.
+func TestHelperSyncResolvers(t *testing.T) {
+	h := testHelper()
+	dir := t.TempDir()
+	rdir := filepath.Join(dir, "resolver")
+	if err := os.MkdirAll(rdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, content string) {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(rdir, "mine.com"), "nameserver 9.9.9.9\n")
+	write(filepath.Join(rdir, "old.com"), ResolverMarker+"\nnameserver 1.1.1.1\n")
+	hostlist := filepath.Join(dir, "hostlist.txt")
+	write(hostlist, "discord.com\nDISCORD.COM\n../../evil\na/b\nfoo\n-x.com\nx..com\nmine.com\n  spaced.org  \n")
+
+	script := "set -euo pipefail\n" +
+		"RESOLVER_DIR=" + shellQuote(rdir) + "\nRESOLVER_MARKER=" + shellQuote(ResolverMarker) + "\nHOSTLIST=" + shellQuote(hostlist) + "\n" +
+		bashFunc(t, h, "valid_domain") + "\n" + bashFunc(t, h, "is_managed") + "\n" +
+		bashFunc(t, h, "remove_resolvers") + "\n" + bashFunc(t, h, "sync_resolvers") + "\n" +
+		bashFunc(t, h, "has_managed_resolver") + "\n" +
+		"flush_dns() { :; }\nsync_resolvers\nls \"$RESOLVER_DIR\"\nhas_managed_resolver && echo HAS\n" +
+		// stop yolu: remove_resolvers " " yalnızca marker'lıları siler.
+		"echo --\nremove_resolvers \" \"\nls \"$RESOLVER_DIR\"\n(has_managed_resolver || echo NONE)\n"
+	parts := strings.SplitN(strings.Join(strings.Fields(runBash(t, script)), ","), ",--,", 2)
+	if len(parts) != 2 || parts[0] != "discord.com,mine.com,spaced.org,HAS" || parts[1] != "mine.com,NONE" {
+		t.Fatalf("resolver çıktısı beklenmedik: %q", parts)
+	}
+	if mine, _ := os.ReadFile(filepath.Join(rdir, "mine.com")); string(mine) != "nameserver 9.9.9.9\n" {
+		t.Errorf("kullanıcının resolver dosyası değişti: %q", mine)
+	}
+}
 
 func TestHelperScriptCommands(t *testing.T) {
 	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
@@ -82,7 +212,7 @@ func TestHelperPlistSingleSource(t *testing.T) {
 
 // TestHelperStopStaysOffAcrossBoot, kullanıcının "her açılışta kapalı" şartını
 // korur: launchd /Library/LaunchDaemons altındaki her plist'i açılışta yükler ve
-// /etc/pf.conf anchor dosyasını yeniden okur, bu yüzden stop ikisini de temizler.
+// anchor kuralları bellekte olduğundan stop plist'i siler, anchor'ı boşaltır ve resolver dosyalarını kaldırır.
 func TestHelperStopStaysOffAcrossBoot(t *testing.T) {
 	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
 	from, to := strings.Index(s, "  stop)"), strings.Index(s, "  status)")
@@ -90,46 +220,122 @@ func TestHelperStopStaysOffAcrossBoot(t *testing.T) {
 		t.Fatalf("stop dalı bulunamadı: from=%d to=%d", from, to)
 	}
 	stop := s[from:to]
-	for _, want := range []string{`rm -f "$PLIST"`, `: > "$ANCHOR_PATH"`} {
+	for _, want := range []string{`rm -f "$PLIST"`, `pfctl -a "$PF_ANCHOR" -F all`, `remove_resolvers " "`} {
 		if !strings.Contains(stop, want) {
 			t.Errorf("stop dalı %q içermeli", want)
 		}
 	}
-	// Anchor dosyası SİLİNMEMELİ: pf.conf'taki "load anchor" satırı eksik dosyada
-	// pfctl -f'i açılışta hata verdirir, boş dosya sorunsuz yüklenir.
-	if strings.Contains(stop, `rm -f "$ANCHOR_PATH"`) {
-		t.Error("stop anchor dosyasını silmemeli, boşaltmalı")
+}
+
+// TestHelperNewAnchorAndRules, kuralların com.apple alt anchor'ına stdin'den
+// yüklendiğini, tek negatif tablo kullandığını ve eski kalıpların gitmediğini doğrular.
+func TestHelperNewAnchorAndRules(t *testing.T) {
+	s := testHelper()
+	for _, want := range []string{
+		`PF_ANCHOR="com.apple/spoofdpi-tr"`,
+		`pfctl -a "$PF_ANCHOR" -f -`,
+		"table <spoofdpi-tr-skip> const { 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 }",
+		"rdr on lo0 inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 -> 127.0.0.1 port ${port}",
+		"pass out route-to (lo0 127.0.0.1) inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 user { >root }",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("helper %q içermeli", want)
+		}
+	}
+	// Kaynak adreste liste negasyonu (OR'lu kurallara açılan hata) ve eski
+	// anchor dosyası kullanılmamalı.
+	for _, dont := range []string{"{ !127.0.0.0/8", "/etc/pf.anchors", "ANCHOR_PATH", "write_anchor"} {
+		if strings.Contains(s, dont) {
+			t.Errorf("helper %q içermemeli", dont)
+		}
 	}
 }
 
-// TestUninstallScriptSafeOrdering, #1 boot güvenliğini garanti eder: pf.conf'tan
-// anchor satırları çıkarılır, pfctl -f çalıştırılır ve anchor dosyası YALNIZCA
-// pfctl başarılıysa silinir. pfctl hatası YUTULMAMALIdır (|| true yok).
-func TestUninstallScriptSafeOrdering(t *testing.T) {
-	s := UninstallScript("# pf.conf without anchor\n")
+// TestHelperResolverSafety, resolver yazımının doğrulama + marker koruması
+// taşıdığını (metin düzeyinde) doğrular; davranış testleri ayrıca bash'te koşar.
+func TestHelperResolverSafety(t *testing.T) {
+	s := testHelper()
+	for _, want := range []string{
+		`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`,
+		`RESOLVER_MARKER="# managed by spoofdpi-tr"`,
+		"nameserver 1.1.1.1",
+		"nameserver 1.0.0.1",
+		"dscacheutil -flushcache",
+		"killall -HUP mDNSResponder",
+		`echo "dns: dolu"`,
+		`echo "dns: bos"`,
+		`grep -qF "rdr-anchor \"com.apple/*\""`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("helper %q içermeli", want)
+		}
+	}
+	// Yazmadan önce marker kontrolü; silmeden önce marker kontrolü.
+	sync := bashFunc(t, s, "sync_resolvers")
+	if iw, ic := strings.Index(sync, `> "$f"`), strings.Index(sync, `is_managed "$f" || continue`); ic < 0 || iw < ic {
+		t.Error("sync_resolvers yazmadan ÖNCE is_managed kontrolü yapmalı")
+	}
+	rm := bashFunc(t, s, "remove_resolvers")
+	if iw, ic := strings.Index(rm, `rm -f`), strings.Index(rm, `is_managed "$f" || continue`); ic < 0 || iw < ic {
+		t.Error("remove_resolvers silmeden ÖNCE is_managed kontrolü yapmalı")
+	}
+	// Doğrulanmamış hostlist satırı dosya yoluna girmemeli.
+	if !strings.Contains(sync, `d="$(valid_domain "$line")" || continue`) {
+		t.Error("sync_resolvers valid_domain ile süzmeli")
+	}
+}
 
-	// pfctl çağrısı bir koşulun içinde olmalı (başarı doğrulanmalı).
-	if !strings.Contains(s, "if pfctl -f") {
-		t.Error("UninstallScript pfctl başarısını koşulla doğrulamalı (if pfctl -f)")
+// TestInstallScriptNoPFConfPatch, install'ın artık pf.conf'a anchor satırı
+// yazmadığını; yalnızca eski yama varsa temizlediğini doğrular.
+func TestInstallScriptNoPFConfPatch(t *testing.T) {
+	clean := InstallScript("rdr-anchor \"com.apple/*\"\n", "/x/tpws", "anil")
+	// (Helper heredoc'u kendi pfctl çağrılarını içerir; yalnızca pf.conf yazımı/yeniden yüklemesi aranır.)
+	if strings.Contains(clean, `cat > "`+PFConfPath+`"`) || strings.Contains(clean, "if pfctl -f") {
+		t.Errorf("temiz pf.conf'ta install pf.conf'a dokunmamalı:\n%s", clean)
 	}
-	// pfctl hatası yutulmamalı.
-	if strings.Contains(s, "pfctl -f \""+PFConfPath+"\" 2>/dev/null || true") ||
-		strings.Contains(s, "pfctl -f "+PFConfPath+" || true") {
-		t.Error("UninstallScript pfctl hatasını '|| true' ile YUTMAMALI")
+	for _, l := range []string{`rdr-anchor "spoofdpi-tr"`, `load anchor "spoofdpi-tr"`, "/etc/pf.anchors/spoofdpi-tr\" <<"} {
+		if strings.Contains(clean, l) {
+			t.Errorf("install eski anchor satırını yazmamalı: %q", l)
+		}
 	}
-	// SIRA: anchor dosyası rm'i, pfctl -f satırından SONRA gelmeli.
+	legacy := InstallScript(legacyPFConf, "/x/tpws", "anil")
+	assertSafeCleanupOrder(t, legacy)
+}
+
+// TestUpgradeAndUninstallLegacyCleanup, upgrade-helper ve uninstall betiklerinin
+// eski yamayı aynı güvenli sırayla temizlediğini doğrular.
+func TestUpgradeAndUninstallLegacyCleanup(t *testing.T) {
+	assertSafeCleanupOrder(t, refreshHelperScript(legacyPFConf))
+	assertSafeCleanupOrder(t, UninstallScript(legacyPFConf))
+	if strings.Contains(refreshHelperScript("# clean\n"), "if pfctl -f") {
+		t.Error("eski yama yoksa upgrade pfctl çalıştırmamalı")
+	}
+	// Uninstall, helper stop'u (anchor + resolver temizliği) önce çağırır.
+	u := UninstallScript("# clean\n")
+	if !strings.Contains(u, HelperPath+`" stop`) {
+		t.Errorf("uninstall helper stop çağırmalı:\n%s", u)
+	}
+}
+
+// assertSafeCleanupOrder, #1 boot güvenliğini garanti eder: pf.conf önce yeniden
+// yazılır, pfctl -f BAŞARISI koşulla doğrulanır ve eski anchor dosyası
+// YALNIZCA pfctl başarılıysa silinir; hata yutulmaz (|| true yok).
+func assertSafeCleanupOrder(t *testing.T, s string) {
+	t.Helper()
 	pfIdx := strings.Index(s, "if pfctl -f")
-	anchorRmIdx := strings.Index(s, "rm -f \""+AnchorPath+"\"")
-	if pfIdx < 0 || anchorRmIdx < 0 {
-		t.Fatalf("beklenen satırlar yok: pfIdx=%d anchorRmIdx=%d", pfIdx, anchorRmIdx)
+	rmIdx := strings.Index(s, `rm -f "`+AnchorPath+`"`)
+	writeIdx := strings.Index(s, `cat > "`+PFConfPath+`"`)
+	if pfIdx < 0 || rmIdx < 0 || writeIdx < 0 {
+		t.Fatalf("beklenen satırlar yok: if pfctl=%d rm=%d write=%d\n%s", pfIdx, rmIdx, writeIdx, s)
 	}
-	if anchorRmIdx < pfIdx {
-		t.Error("anchor dosyası silme pfctl -f'den ÖNCE gelmemeli (#1)")
+	if !(writeIdx < pfIdx && pfIdx < rmIdx) {
+		t.Errorf("sıra: pf.conf yaz < if pfctl -f < anchor rm olmalı (%d,%d,%d)", writeIdx, pfIdx, rmIdx)
 	}
-	// pf.conf yeniden yazımı (heredoc) anchor rm'den ÖNCE olmalı.
-	pfConfWriteIdx := strings.Index(s, "cat > \""+PFConfPath+"\"")
-	if pfConfWriteIdx < 0 || pfConfWriteIdx > anchorRmIdx {
-		t.Error("pf.conf yeniden yazımı anchor silmeden ÖNCE olmalı (#1)")
+	if strings.Contains(s, `pfctl -f "`+PFConfPath+`" 2>/dev/null || true`) || strings.Contains(s, `pfctl -f "`+PFConfPath+`" || true`) {
+		t.Error("pfctl -f hatası '|| true' ile YUTULMAMALI")
+	}
+	if !strings.Contains(s, "HATA: pfctl -f") {
+		t.Error("pfctl -f başarısızlığı için hata mesajı olmalı")
 	}
 }
 
