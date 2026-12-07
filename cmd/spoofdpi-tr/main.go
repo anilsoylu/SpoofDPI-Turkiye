@@ -351,15 +351,12 @@ func runPort(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("kullanım: spoofdpi-tr port <1-65535>")
 	}
-	n := 0
-	if _, err := fmt.Sscanf(args[0], "%d", &n); err != nil || args[0] == "" {
-		return fmt.Errorf("kullanım: spoofdpi-tr port <1-65535>")
-	}
-	cfg, err := config.Load()
+	n, err := parsePort(args[0])
 	if err != nil {
 		return err
 	}
-	if err := config.ValidatePort(n); err != nil {
+	cfg, err := config.Load()
+	if err != nil {
 		return err
 	}
 	cfg.Port = n
@@ -506,6 +503,18 @@ func parsePid(s string) (int, error) {
 		return 0, fmt.Errorf("geçersiz pid: %s", s)
 	}
 	return pid, nil
+}
+
+// parsePort accepts only 1-65535 written as plain digits: no sign, space or suffix.
+func parsePort(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil || s[0] == '+' || s[0] == '-' {
+		return 0, fmt.Errorf("kullanım: spoofdpi-tr port <1-65535>")
+	}
+	if err := config.ValidatePort(n); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // syncAutostart writes the boot job for the mode: always starts at boot on the
