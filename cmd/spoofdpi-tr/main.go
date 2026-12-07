@@ -169,6 +169,8 @@ func runInstall(args []string) error {
 	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
 		return fmt.Errorf("başlatma hatası: %w", err)
 	}
+	setWanted(true)
+	warnAutostart(syncAutostart(cfg))
 
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("\n✓ Kuruldu ve başlatıldı. ⚠ Hiç domain seçili değil — 'spoofdpi-tr add <domain>' ekleyin.\n")
@@ -211,7 +213,7 @@ func runOn() error {
 		return err
 	}
 	// Koruma açıldı; bundan sonraki hatalar uyarıdır (durum zaten değişti).
-	setWanted(cfg, true)
+	setWanted(true)
 	warnAutostart(syncAutostart(cfg))
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("⚠ Hiç domain seçili değil — bypass hiçbir trafiği etkilemez.\n")
@@ -222,9 +224,15 @@ func runOn() error {
 }
 
 // setWanted, koruma niyetini config'e yazar; başarısızlık yalnızca uyarıdır.
-func setWanted(cfg *config.Config, v bool) {
-	cfg.Wanted = &v
-	if err := cfg.Save(); err != nil {
+// Config taze okunur: macOS.On saniyeler sürer ve bu arada başka bir süreç
+// (uygulamadan domain/port kaydı) config'i değiştirmiş olabilir.
+func setWanted(v bool) {
+	cfg, err := config.Load()
+	if err == nil {
+		cfg.Wanted = &v
+		err = cfg.Save()
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "⚠ koruma niyeti kaydedilemedi: %v\n", err)
 	}
 }
@@ -239,11 +247,7 @@ func runOff(args []string) error {
 		return err
 	}
 	if !hasFlag(args, "--keep-intent") {
-		if cfg, err := config.Load(); err != nil {
-			fmt.Fprintf(os.Stderr, "⚠ koruma niyeti kaydedilemedi: %v\n", err)
-		} else {
-			setWanted(cfg, false)
-		}
+		setWanted(false)
 	}
 	warnAutostart(macos.AutostartOff())
 	fmt.Println("✓ Kapalı — 443 trafiği doğrudan akıyor.")

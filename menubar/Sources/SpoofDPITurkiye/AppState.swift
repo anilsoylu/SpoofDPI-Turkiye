@@ -129,6 +129,8 @@ final class AppState: ObservableObject {
         let pid = ProcessInfo.processInfo.processIdentifier
         let wanted = Self.readConfig()?.wanted ?? running
         let wasRunning = running
+        // Açılış on/watch sürerken anahtar/yeniden başlat ile yarışmasın.
+        busy = true
         Task.detached { [weak self] in
             // Önce bekçi (eski bekçiyi öldürür); koruma açıldığında hep gözetimde olsun.
             let w = CLI.watch(pid)
@@ -140,6 +142,7 @@ final class AppState: ObservableObject {
                     self.lastMessage = on.out.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 self.refresh()
+                self.busy = false
             }
         }
     }
@@ -176,7 +179,8 @@ final class AppState: ObservableObject {
     func restart() {
         busy = true
         Task {
-            CLI.off()
+            // Niyete dokunma: on başarısız olursa kullanıcı kapatmış sayılmasın.
+            CLI.off(keepIntent: true)
             let r = CLI.on()
             lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             refresh()
