@@ -146,3 +146,44 @@ func TestValidatePort(t *testing.T) {
 		}
 	}
 }
+
+func TestModeDefaultsToApp(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != "" || c.RunMode() != ModeApp {
+		t.Errorf("boş mod app sayılmalı: Mode=%q RunMode=%q", c.Mode, c.RunMode())
+	}
+}
+
+func TestModeRoundTrip(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c := Default()
+	c.Mode = ModeAlways
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RunMode() != ModeAlways {
+		t.Errorf("always bekleniyordu, bulundu %q", got.RunMode())
+	}
+}
+
+func TestValidateMode(t *testing.T) {
+	for _, ok := range []string{ModeApp, ModeAlways} {
+		if err := ValidateMode(ok); err != nil {
+			t.Errorf("%q geçerli olmalı: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "boot", "ALWAYS", "app;rm"} {
+		if err := ValidateMode(bad); err == nil {
+			t.Errorf("%q reddedilmeli", bad)
+		}
+	}
+}

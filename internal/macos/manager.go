@@ -56,15 +56,26 @@ func On(tpwsPort int, domains []string) error {
 	if err := engine.WriteExcludes(); err != nil {
 		return fmt.Errorf("excludes yazılamadı: %w", err)
 	}
-	cmd := exec.Command("sudo", "-n", HelperPath, "start", strconv.Itoa(tpwsPort))
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return runHelper("start", strconv.Itoa(tpwsPort))
 }
 
 // Off, helper ile servisi durdurur (tpws daemon bootout + anchor flush).
 func Off() error {
-	cmd := exec.Command("sudo", "-n", HelperPath, "stop")
+	return runHelper("stop")
+}
+
+// Autostart, açılışta korumayı başlatan boot işini verilen portla yazar (mode=always).
+func Autostart(port int) error {
+	return runHelper("autostart", strconv.Itoa(port))
+}
+
+// AutostartOff, boot işini kaldırır (idempotent).
+func AutostartOff() error {
+	return runHelper("autostart", "off")
+}
+
+func runHelper(args ...string) error {
+	cmd := exec.Command("sudo", append([]string{"-n", HelperPath}, args...)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -139,7 +150,7 @@ func UninstallScript(pfConf string) string {
 	b.WriteString(legacyPFCleanupScript(pfConf))
 
 	// LaunchDaemon, helper ve sudoers'ı sil (pf'den bağımsız; her durumda).
-	for _, p := range []string{LaunchDaemonPath, HelperPath, SudoersPath} {
+	for _, p := range []string{LaunchDaemonPath, BootDaemonPath, HelperPath, SudoersPath} {
 		fmt.Fprintf(&b, "rm -f %q\n", p)
 	}
 	return b.String()

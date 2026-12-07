@@ -12,6 +12,7 @@ RESOLVER_DIR="/etc/resolver"
 RESOLVER_MARKER="# managed by spoofdpi-tr"
 LAUNCHD_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.plist"
 LAUNCHD_ID="com.spoofdpi-tr"
+BOOT_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.boot.plist"
 PF_CONF="/etc/pf.conf"
 SPOOF_DIR="$HOME/.spoofdpi-tr"
 
@@ -68,7 +69,7 @@ if [ -f "$PF_CONF" ] && grep -q '"spoofdpi-tr"' "$PF_CONF"; then
 fi
 
 # Sistem dosyalarını sil. Eski anchor dosyası yalnızca pf güvenliyse silinir.
-sudo rm -f "$HELPER_PATH" "$SUDOERS_PATH" "$LAUNCHD_PATH" 2>/dev/null || true
+sudo rm -f "$HELPER_PATH" "$SUDOERS_PATH" "$LAUNCHD_PATH" "$BOOT_PATH" 2>/dev/null || true
 if [ "$anchor_safe_to_remove" -eq 1 ]; then
   sudo rm -f "$ANCHOR_PATH" 2>/dev/null || true
 fi

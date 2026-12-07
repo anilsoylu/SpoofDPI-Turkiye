@@ -78,6 +78,10 @@ enum CLI {
     @discardableResult
     static func setPort(_ p: Int) -> (out: String, ok: Bool) { run(["port", "\(p)"]) }
 
+    /// Çalışma modunu değiştirir ("app" | "always").
+    @discardableResult
+    static func mode(_ m: String) -> (out: String, ok: Bool) { run(["mode", m]) }
+
     /// `spoofdpi-tr status` çıktısını döndürür (durum tespiti için).
     @discardableResult
     static func status() -> (out: String, ok: Bool) { run(["status"]) }

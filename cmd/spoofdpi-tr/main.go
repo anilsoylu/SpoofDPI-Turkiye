@@ -46,6 +46,8 @@ func main() {
 		err = runSet(args)
 	case "port":
 		err = runPort(args)
+	case "mode":
+		err = runMode(args)
 	case "uninstall":
 		err = runUninstall(args)
 	case "update-engine":
@@ -82,6 +84,7 @@ Komutlar:
   set <domain...> Bypass listesini verilen domainlerle tamamen değiştir
   list            Bypass edilen domainleri göster
   port <numara>   tpws redirect portunu değiştir (1-65535)
+  mode [app|always]  Çalışma modu: app (uygulama açıkken) ya da always (her zaman, açılışta da)
   uninstall       Tüm yapılandırma ve sistem dosyalarını kaldır [-y]
   update-engine   tpws motorunu son zapret sürümünden yeniden derle
   upgrade-helper  Kurulu helper'ı güncel şablonla yenile (tek seferlik admin)
@@ -202,6 +205,9 @@ func runOn() error {
 	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
 		return err
 	}
+	if err := syncAutostart(cfg); err != nil {
+		return err
+	}
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("⚠ Hiç domain seçili değil — bypass hiçbir trafiği etkilemez.\n")
 	} else {
@@ -217,6 +223,9 @@ func runOff() error {
 	if err := macos.Off(); err != nil {
 		return err
 	}
+	if err := macos.AutostartOff(); err != nil {
+		return err
+	}
 	fmt.Println("✓ Kapalı — 443 trafiği doğrudan akıyor.")
 	return nil
 }
@@ -228,6 +237,7 @@ func runStatus() error {
 	}
 	fmt.Printf("Port   : %d\n", cfg.Port)
 	fmt.Printf("Domain : %d\n", len(cfg.Domains))
+	fmt.Printf("Mod    : %s\n", cfg.RunMode())
 	fmt.Printf("tpws   : %v\n", engine.IsInstalled())
 	if installedSystemFiles() {
 		out, err := macos.Status()
@@ -463,8 +473,48 @@ func refreshIfRunning(cfg *config.Config) error {
 				"  Yeni ayarları etkinleştirmek için: spoofdpi-tr on\n", err)
 		return nil
 	}
+	if err := syncAutostart(cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ açılışta başlatma güncellenemedi: %v\n", err)
+	}
 	fmt.Println("✓ Servis yeni ayarlarla yeniden yüklendi.")
 	return nil
+}
+
+// syncAutostart, always modunda boot işini güncel portla yazar; app modunda
+// dokunmaz (app modunda açılışta hiçbir şey başlamaz).
+func syncAutostart(cfg *config.Config) error {
+	if cfg.RunMode() != config.ModeAlways {
+		return nil
+	}
+	return macos.Autostart(cfg.Port)
+}
+
+// runMode, çalışma modunu gösterir ya da değiştirir. Servis çalışırken always
+// boot işini yazar; app (ve servis kapalıyken) boot işini siler (zararsız).
+func runMode(args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		fmt.Println(cfg.RunMode())
+		return nil
+	}
+	if err := config.ValidateMode(args[0]); err != nil {
+		return err
+	}
+	cfg.Mode = args[0]
+	if err := cfg.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("✓ Mod: %s\n", cfg.Mode)
+	if !installedSystemFiles() {
+		return nil
+	}
+	if cfg.Mode == config.ModeAlways && macos.IsRunning() {
+		return macos.Autostart(cfg.Port)
+	}
+	return macos.AutostartOff()
 }
 
 // installedSystemFiles, helper'ın yerinde olup olmadığını döndürür (kurulum işareti).

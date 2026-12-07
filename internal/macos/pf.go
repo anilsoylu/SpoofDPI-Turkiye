@@ -34,6 +34,9 @@ const (
 	SudoersPath      = "/etc/sudoers.d/spoofdpi-tr"
 	LaunchDaemonPath = "/Library/LaunchDaemons/com.spoofdpi-tr.plist"
 	LaunchDaemonID   = "com.spoofdpi-tr"
+	// Açılışta başlatma işi (mode=always): helper autostart yazar/siler.
+	BootDaemonPath = "/Library/LaunchDaemons/com.spoofdpi-tr.boot.plist"
+	BootDaemonID   = "com.spoofdpi-tr.boot"
 )
 
 // HasLegacyAnchor, pf.conf'ta eski sürümden kalma anchor satırı olup olmadığını döndürür.

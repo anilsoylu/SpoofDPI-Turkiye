@@ -415,3 +415,108 @@ func TestSudoersRule(t *testing.T) {
 		t.Errorf("SudoersRule=%q, beklenen %q", r, want)
 	}
 }
+
+// TestHelperAutostartCommand, autostart dalının varlığını ve usage satırını doğrular.
+func TestHelperAutostartCommand(t *testing.T) {
+	s := testHelper()
+	for _, want := range []string{"autostart)", "start|stop|status|autostart"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("helper %q içermeli", want)
+		}
+	}
+}
+
+// TestHelperCheckPort, start/autostart'ın paylaştığı check_port'u gerçek bash'te
+// sınar: sudoers 'helper *' olduğundan argüman ayrıcalık sınırında doğrulanmalı.
+func TestHelperCheckPort(t *testing.T) {
+	fn := bashFunc(t, testHelper(), "check_port")
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	for arg, wantOK := range map[string]bool{
+		"988": true, "1": true, "65535": true,
+		"abc": false, "0": false, "70000": false, "1;rm": false, "": false, "-5": false,
+	} {
+		err := exec.Command(bash, "-c", fn+"\ncheck_port \"$1\"", "x", arg).Run()
+		if (err == nil) != wantOK {
+			t.Errorf("check_port(%q): ok=%v, beklenen %v", arg, err == nil, wantOK)
+		}
+	}
+}
+
+// helperAutostart, helper'ın autostart dalını gerçek bash'te çalıştırır;
+// BOOT_PLIST geçici dosyaya yönlendirilir, launchctl/chown no-op stub'lanır.
+func helperAutostart(t *testing.T, plist string, args ...string) (string, error) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	dir := t.TempDir()
+	for _, stub := range []string{"launchctl", "chown"} {
+		if err := os.WriteFile(filepath.Join(dir, stub), []byte("#!/bin/bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := strings.Replace(testHelper(), `BOOT_PLIST="`+BootDaemonPath+`"`, `BOOT_PLIST="`+plist+`"`, 1)
+	f := filepath.Join(dir, "helper.sh")
+	if err := os.WriteFile(f, []byte(h), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, append([]string{f}, args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// TestHelperAutostartPlist, autostart <port> boot plist'ini doğru içerikle
+// yazar, off siler, geçersiz argüman plist'i hiç oluşturmaz.
+func TestHelperAutostartPlist(t *testing.T) {
+	plist := filepath.Join(t.TempDir(), "boot.plist")
+	if out, err := helperAutostart(t, plist, "autostart", "1234"); err != nil {
+		t.Fatalf("autostart 1234: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<string>" + BootDaemonID + "</string>",
+		"<string>" + HelperPath + "</string>",
+		"<string>start</string>",
+		"<string>1234</string>",
+		"<key>RunAtLoad</key>",
+		"/tmp/spoofdpi-tr-boot.out.log",
+		"/tmp/spoofdpi-tr-boot.err.log",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("boot plist %q içermeli:\n%s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "KeepAlive") {
+		t.Error("boot plist KeepAlive içermemeli")
+	}
+	if out, err := helperAutostart(t, plist, "autostart", "off"); err != nil {
+		t.Fatalf("autostart off: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(plist); !os.IsNotExist(err) {
+		t.Errorf("autostart off plist'i silmeli (err=%v)", err)
+	}
+	for _, bad := range [][]string{{"autostart"}, {"autostart", "abc"}, {"autostart", "0"}, {"autostart", "70000"}, {"autostart", "1;rm"}} {
+		if _, err := helperAutostart(t, plist, bad...); err == nil {
+			t.Errorf("%v reddedilmeli", bad)
+		}
+		if _, err := os.Stat(plist); err == nil {
+			t.Errorf("%v plist yazmamalı", bad)
+			os.Remove(plist)
+		}
+	}
+}
+
+// TestUninstallRemovesBootPlist, kaldırmanın boot plist'ini de sildiğini doğrular.
+func TestUninstallRemovesBootPlist(t *testing.T) {
+	if !strings.Contains(UninstallScript(""), "rm -f \""+BootDaemonPath+"\"") {
+		t.Error("UninstallScript boot plist'ini silmeli")
+	}
+}

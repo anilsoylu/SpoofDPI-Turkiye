@@ -4,12 +4,13 @@ import AppKit
 
 // MARK: - Config JSON modeli
 
-// Yalnızca app'in kullandığı alanlar (port + domains). Go config'i ek alanlar
+// Yalnızca app'in kullandığı alanlar (port + domains + mode). Go config'i ek alanlar
 // (enable_doh, dns_addr) da yazabilir; Codable bilinmeyen anahtarları yok sayar.
 // spoofdpi_version ARTIK YAZILMIYOR — zorunlu alan koymak decode'u bozardı.
 private struct ConfigJSON: Codable {
     var port: Int
     var domains: [String]
+    var mode: String?   // "app" | "always"; eksik/boş = app
 }
 
 // MARK: - Bağlantı testi sonucu
@@ -30,6 +31,7 @@ final class AppState: ObservableObject {
     @Published var version: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
     @Published var cliInstalled: Bool = false
     @Published var busy: Bool = false
+    @Published var mode: String = "app"
 
     @Published var lang: Lang = .tr
     @Published var lastMessage: String = ""
@@ -53,9 +55,11 @@ final class AppState: ObservableObject {
            let cfg = try? JSONDecoder().decode(ConfigJSON.self, from: data) {
             port = cfg.port
             domains = cfg.domains
+            mode = (cfg.mode?.isEmpty ?? true) ? "app" : cfg.mode!
         } else {
             port = 988
             domains = []
+            mode = "app"
         }
 
         running = isServiceRunning()
@@ -77,10 +81,15 @@ final class AppState: ObservableObject {
 
     // MARK: - Aksiyonlar
 
+    // Kullanıcının koruma niyeti: yalnızca anahtar çevrilince değişir; uygulama
+    // kapanırken koruma kapansa bile korunur, böylece sonraki açılışta geri gelir.
+    private static let wantedKey = "protectionWanted"
+
     func toggle() {
         busy = true
         Task {
             let wasRunning = running
+            UserDefaults.standard.set(!wasRunning, forKey: Self.wantedKey)
             if running {
                 let r = CLI.off()
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,6 +104,38 @@ final class AppState: ObservableObject {
                     lastMessage = lang == .tr ? "Koruma açıldı." : "Protection turned on."
                 }
             }
+            refresh()
+            busy = false
+        }
+    }
+
+    // Açılış kancası (applicationDidFinishLaunching, ilk refresh sonrası): app
+    // modunda niyet "açık" ise koruma geri açılır; niyet kapalıysa kapalı kalır.
+    // Niyet hiç kaydedilmemişse (eski sürümden geçiş) mevcut durumdan türetilir.
+    func applyLaunchPolicy() {
+        guard cliInstalled, mode == "app" else { return }
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.wantedKey) == nil {
+            defaults.set(running, forKey: Self.wantedKey)
+        }
+        if defaults.bool(forKey: Self.wantedKey) && !running {
+            toggle()
+        }
+    }
+
+    // Çıkış kancası (applicationWillTerminate; oturum kapatma/kapanışta da
+    // tetiklenir): app modunda koruma açıksa SENKRON kapatır, niyete dokunmaz.
+    func stopForQuit() {
+        guard cliInstalled, mode == "app", isServiceRunning() else { return }
+        CLI.off()
+    }
+
+    func setMode(_ m: String) {
+        guard m != mode else { return }
+        busy = true
+        Task {
+            let r = CLI.mode(m)
+            if !r.ok { lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines) }
             refresh()
             busy = false
         }

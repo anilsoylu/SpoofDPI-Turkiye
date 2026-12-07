@@ -34,6 +34,8 @@ import (
 //	stop                           : tpws daemon'u durdur, anchor'ı boşalt, resolver
 //	                                 dosyalarını ve plist'i sil ki açılışta koruma
 //	                                 kendiliğinden geri gelmesin.
+//	autostart <port>|off           : mode=always için açılışta `start <port>` çalıştıran
+//	                                 boot plist'ini yaz (şimdi yüklenmez) ya da sil.
 //	status                         : tpws çalışıyor mu + anchor dolu mu + dns dolu mu.
 func HelperScript(tpwsBin, hostlist, excludes string) string {
 	// %[n]$s ile alan adlarını sabitlere bağlıyoruz; bash içindeki $1/$2 gibi
@@ -52,6 +54,9 @@ HOSTLIST=%[6]q
 EXCLUDES=%[7]q
 RESOLVER_DIR=%[8]q
 RESOLVER_MARKER=%[9]q
+BOOT_PLIST=%[11]q
+BOOT_ID=%[12]q
+HELPER=%[13]q
 
 # load_anchor, kuralları Apple'ın com.apple alt anchor'ına stdin'den yükler
 # (kalıcı kural dosyası yok; açılışta kendiliğinden gelmez). Tek negatif tablo:
@@ -65,6 +70,48 @@ table <spoofdpi-tr-skip> const { 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.
 rdr on lo0 inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 -> 127.0.0.1 port ${port}
 pass out route-to (lo0 127.0.0.1) inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 user { >root }
 EOF
+}
+
+# check_port, $1'i ayrıcalık sınırında doğrular: yalnızca 1-65535 aralığında
+# ondalık sayı. Aksi halde mesajı basıp 2 ile çıkar (start ve autostart paylaşır).
+check_port() {
+  case "$1" in
+    ''|*[!0-9]*) echo "gecersiz port: $1" >&2; exit 2 ;;
+  esac
+  if [ "$1" -lt 1 ] || [ "$1" -gt 65535 ]; then
+    echo "port 1-65535 araliginda olmali: $1" >&2; exit 2
+  fi
+}
+
+# write_boot_plist, açılışta "helper start <port>" çalıştıran tek seferlik işi
+# yazar (mode=always). KeepAlive yok: yalnızca açılışta bir kez koşar; şimdi
+# bootstrap edilmez.
+write_boot_plist() {
+  local port="$1"
+  cat > "$BOOT_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${BOOT_ID}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>${HELPER}</string>
+		<string>start</string>
+		<string>${port}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/tmp/spoofdpi-tr-boot.out.log</string>
+	<key>StandardErrorPath</key>
+	<string>/tmp/spoofdpi-tr-boot.err.log</string>
+</dict>
+</plist>
+EOF
+  chown root:wheel "$BOOT_PLIST" 2>/dev/null || true
+  chmod 644 "$BOOT_PLIST"
 }
 
 # valid_domain, $1'i küçük harfe çevirip YALNIZCA geçerli bir DNS adıysa
@@ -271,14 +318,8 @@ case "$cmd" in
     if [ -z "$port" ]; then echo "kullanim: start <port>" >&2; exit 2; fi
     # GÜVENLİK: sudoers kuralı 'helper *' olduğundan kullanıcı bu root script'i
     # doğrudan keyfi argümanla çağırabilir; Go tarafının int doğrulamasına
-    # GÜVENME. port'u burada, ayrıcalık sınırında doğrula: yalnızca 1-65535
-    # aralığında ondalık sayı. Aksi halde reddet (enjeksiyon/bozuk PF savunması).
-    case "$port" in
-      ''|*[!0-9]*) echo "gecersiz port: $port" >&2; exit 2 ;;
-    esac
-    if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
-      echo "port 1-65535 araliginda olmali: $port" >&2; exit 2
-    fi
+    # GÜVENME. port'u burada, ayrıcalık sınırında doğrula (bkz. check_port).
+    check_port "$port"
     # Sıra önemli: 443 yönlendirmesi EN SON yüklenir. Daemon dinlemeden
     # yönlendirme açık kalırsa tüm HTTPS kırılır; set -e ile önceki adımlardaki
     # bir hata yönlendirmeyi hiç yüklemeden çıkar. Çalışan servis yeniden
@@ -322,6 +363,24 @@ case "$cmd" in
     rm -f "$PLIST"
     echo "spoofdpi-tr durdu"
     ;;
+  autostart)
+    # mode=always: açılışta korumayı başlatan boot işini yaz/sil. Argüman
+    # yine ayrıcalık sınırında doğrulanır: <port> ya da "off".
+    arg="${2:-}"
+    case "$arg" in
+      off)
+        launchctl bootout "system/${BOOT_ID}" >/dev/null 2>&1 || true
+        rm -f "$BOOT_PLIST"
+        echo "acilista baslatma kapali"
+        ;;
+      *)
+        if [ -z "$arg" ]; then echo "kullanim: autostart <port>|off" >&2; exit 2; fi
+        check_port "$arg"
+        write_boot_plist "$arg"
+        echo "acilista baslatma acik (port ${arg})"
+        ;;
+    esac
+    ;;
   status)
     # "calisiyor" yalnızca daemon yüklü VE port dinleniyorsa raporlanır; böylece
     # çökmüş ama yüklü görünen daemon "calisiyor" demez (BUG2 doğrulaması).
@@ -354,12 +413,12 @@ case "$cmd" in
     fi
     ;;
   *)
-    echo "kullanim: spoofdpi-tr-helper start|stop|status" >&2
+    echo "kullanim: spoofdpi-tr-helper start|stop|status|autostart" >&2
     exit 2
     ;;
 esac
 `, PFAnchor, PFConfPath, LaunchDaemonPath, LaunchDaemonID, tpwsBin, hostlist, excludes,
-		ResolverDir, ResolverMarker, AppleRdrAnchorRef)
+		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath)
 }
 
 // Plist üretimi TEK KAYNAK olarak helper'ın write_plist fonksiyonundadır (#2);

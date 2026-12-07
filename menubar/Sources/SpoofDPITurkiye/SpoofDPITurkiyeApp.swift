@@ -36,6 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             image?.isTemplate = true
             self?.statusItem?.button?.image = image
         }
+
+        state.applyLaunchPolicy()
+    }
+
+    // Çıkışta (Çıkış düğmesi, oturum kapatma, kapanış) app modunda korumayı
+    // senkron kapatır; süreç bitmeden CLI'ın dönmesi beklenir.
+    func applicationWillTerminate(_ notification: Notification) {
+        state.stopForQuit()
     }
 
     // Menüsüz uygulamada Cmd+C/V/X/A/Z kısayolları çalışmaz; görünmeyen bir
