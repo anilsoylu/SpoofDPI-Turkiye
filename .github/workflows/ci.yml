@@ -1,8 +1,10 @@
 name: ci
 
-# Asil CI yerel: .githooks/pre-push her push'tan once ayni kontrolleri
-# calistirir (bkz. RELEASING.md). Bu is akisi yalnizca elle baslatilir.
+# Yerel CI: .githooks/pre-push her push'tan once ayni kontrolleri calistirir
+# (bkz. RELEASING.md). Merge kuyrugu olmadigindan tam set her PR'da da calisir;
+# disaridan gelen PR'lar boylece test edilir. Acik repoda ucretsizdir.
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
