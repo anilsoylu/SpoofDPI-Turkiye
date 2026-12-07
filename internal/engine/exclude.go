@@ -6,26 +6,25 @@ import (
 	"strings"
 )
 
-// DesyncExcludes, desync uygulanmadan düz relay'lenen host'lardır (tpws
-// --hostlist-exclude; subdomain auto apply). Bunlar DPI tarafından engelli
-// DEĞİLDIR ama split+oob desync'i tolere edemezler:
+// DesyncExcludes are hosts relayed plainly, without desync (tpws
+// --hostlist-exclude). They are not blocked by DPI but cannot handle the
+// split+oob desync:
 //
-//	dl2.discordapp.net — Discord masaüstü güncelleme CDN'i (Google ön yüz).
-//	  Desync'li ClientHello'ya yanıt vermez (handshake takılır, 15sn timeout);
-//	  düz relay ve direkt bağlantı ~0.2sn'de 200 döner. Liste dar tutulur:
-//	  desync'ten muafiyet, engelli bir host'a yanlışlıkla uygulanmamalı.
+//	dl2.discordapp.net: the Discord desktop update CDN. It never answers a
+//	desynced ClientHello (handshake hangs until the 15s timeout), while a plain
+//	relay or direct connection returns 200 in about 0.2s.
+//
+// Keep the list narrow: a blocked host must never get this exemption.
 var DesyncExcludes = []string{
 	"dl2.discordapp.net",
 }
 
-// ExcludePath, tpws'in okuyacağı exclude dosyasının tam yolunu döndürür:
-// ~/.spoofdpi-tr/excludes.txt (mutlak; root tarafından okunabilir).
+// ExcludePath returns the absolute exclude file path, ~/.spoofdpi-tr/excludes.txt.
 func ExcludePath() string {
 	return dataPath("excludes.txt")
 }
 
-// WriteExcludes, DesyncExcludes listesini ExcludePath()'e yazar (her satır
-// bir host). Dizini gerekirse oluşturur.
+// WriteExcludes writes DesyncExcludes, one host per line, to ExcludePath.
 func WriteExcludes() error {
 	path := ExcludePath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -8,16 +8,14 @@ import (
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/engine"
 )
 
-// ExpectedHelper, diske kurulması gereken güncel helper metnini döndürür.
-// Yollar (tpws bin + hostlist) kurulum kullanıcısına göre sabit gömülür;
-// karşılaştırma ve yenileme aynı şablonu kullanır.
+// ExpectedHelper returns the helper text that should be on disk.
 func ExpectedHelper() string {
 	return HelperScript(engine.BinPath(), engine.HostlistPath(), engine.ExcludePath())
 }
 
-// HelperStale, kurulu helper'ın güncel olup olmadığını döndürür. Helper
-// root:sahipli ama dünyaca okunabilir (0755) olduğundan karşılaştırma
-// ayrıcalıksız yapılır. Dosya yoksa/okunamazsa (true, err) döner.
+// HelperStale compares the installed helper byte for byte with ExpectedHelper.
+// The file is world-readable, so no privileges are needed. A missing or
+// unreadable file returns (true, err).
 func HelperStale() (bool, error) {
 	data, err := os.ReadFile(HelperPath)
 	if err != nil {
@@ -26,11 +24,8 @@ func HelperStale() (bool, error) {
 	return string(data) != ExpectedHelper(), nil
 }
 
-// refreshHelperScript, helper dosyasını güncel şablonla yenileyen kök betiği
-// üretir. SAFtır (yalnızca metin üretir); yürütme RefreshHelper'dadır.
-// Yollar/ID'ler değişmediğinden helper dosyası yenilenir; ek olarak eski
-// sürümden kalan pf.conf yaması varsa aynı diyalogda temizlenir
-// (sudoers/plist'e dokunulmaz).
+// refreshHelperScript rewrites the helper and, in the same admin dialog, cleans
+// up a legacy pf.conf patch. sudoers and the plist are left alone.
 func refreshHelperScript(pfConf string) string {
 	var b strings.Builder
 	writeHeredoc(&b, HelperPath, ExpectedHelper())
@@ -40,9 +35,8 @@ func refreshHelperScript(pfConf string) string {
 	return b.String()
 }
 
-// RefreshHelper, eski helper'ı güncel şablonla değiştirir. TEK yönetici
-// diyaloğu ister (helper root:sahipli). YAN ETKİLİDİR — yalnızca
-// upgrade-helper komutundan çağrılır.
+// RefreshHelper replaces the helper with a single admin dialog. Only the
+// upgrade-helper command calls it.
 func RefreshHelper(pfConf string) error {
 	return RunAdmin(refreshHelperScript(pfConf), "SpoofDPI helper güncelleme izni (tek seferlik)")
 }

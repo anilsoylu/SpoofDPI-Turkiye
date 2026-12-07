@@ -1,4 +1,4 @@
-// Package cli, interaktif terminal girdisi için yardımcılar sağlar.
+// Package cli provides helpers for interactive terminal input.
 package cli
 
 import (
@@ -9,18 +9,18 @@ import (
 	"strings"
 )
 
-// Prompter, test edilebilir bir soru-cevap arayüzüdür.
+// Prompter asks questions on out and reads answers from in.
 type Prompter struct {
 	r *bufio.Reader
 	w io.Writer
 }
 
-// New, yeni bir Prompter oluşturur.
+// New returns a Prompter reading from in and writing to out.
 func New(in io.Reader, out io.Writer) *Prompter {
 	return &Prompter{r: bufio.NewReader(in), w: out}
 }
 
-// AskInt, varsayılanlı bir tam sayı sorar. Boş girdi → def.
+// AskInt asks for an integer; empty input returns def.
 func (p *Prompter) AskInt(question string, def int) (int, error) {
 	fmt.Fprintf(p.w, "%s [%d]: ", question, def)
 	line, err := p.r.ReadString('\n')
@@ -38,7 +38,7 @@ func (p *Prompter) AskInt(question string, def int) (int, error) {
 	return n, nil
 }
 
-// AskYesNo, evet/hayır sorar. Boş girdi → def.
+// AskYesNo asks a yes/no question; empty or unrecognized input returns def.
 func (p *Prompter) AskYesNo(question string, def bool) (bool, error) {
 	d := "E/h"
 	if !def {
@@ -62,7 +62,7 @@ func (p *Prompter) AskYesNo(question string, def bool) (bool, error) {
 	}
 }
 
-// AskLine, serbest metin sorar (varsayılansız).
+// AskLine asks for free text.
 func (p *Prompter) AskLine(question string) (string, error) {
 	fmt.Fprintf(p.w, "%s: ", question)
 	line, err := p.r.ReadString('\n')

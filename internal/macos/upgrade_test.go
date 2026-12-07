@@ -14,13 +14,13 @@ func TestRefreshHelperScript(t *testing.T) {
 		"SPOOFDPI_TR_EOF",
 	} {
 		if !strings.Contains(s, want) {
-			t.Errorf("yenileme betiği %q içermeli", want)
+			t.Errorf("refresh script should contain %q", want)
 		}
 	}
-	// Yenileme SADECE helper dosyasına dokunur; sudoers/pf.conf/plist yazmamalı.
+	// The refresh touches only the helper, never sudoers, pf.conf or the plist.
 	for _, dont := range []string{SudoersPath, PFConfPath, LaunchDaemonPath} {
 		if strings.Contains(s, "cat > \""+dont+"\"") {
-			t.Errorf("yenileme betiği %q dosyasına YAZMAMALI", dont)
+			t.Errorf("refresh script must not write %q", dont)
 		}
 	}
 }
