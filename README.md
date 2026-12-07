@@ -56,7 +56,7 @@ cd menubar
 open "SpoofDPI-Türkiye.app"
 ```
 
-Derlemek için Go ve Xcode Command Line Tools gerekir. Uygulama kendi içindeki `spoofdpi-tr`'yi kullanır, ama sistem kurulumu için önce bir kez `spoofdpi-tr install` çalışmış olmalıdır. Kurulum eksikse korumayı açmaya çalıştığınızda uygulama bunu söyler.
+Derlemek için Go ve Xcode Command Line Tools gerekir. Uygulama kendi içindeki `spoofdpi-tr`'yi kullanır, ama sistem kurulumu için önce bir kez `spoofdpi-tr install` çalışmış olmalıdır. Kurulum eksikse uygulama çalıştırılacak komutu gösterir.
 
 ### Kaldırma
 
@@ -136,7 +136,7 @@ cd menubar
 open "SpoofDPI-Türkiye.app"
 ```
 
-Building needs Go and Xcode Command Line Tools. The app uses its own bundled `spoofdpi-tr`, but `spoofdpi-tr install` has to run once for the system setup. If it hasn't, the app says so when you try to turn protection on.
+Building needs Go and Xcode Command Line Tools. The app uses its own bundled `spoofdpi-tr`, but `spoofdpi-tr install` has to run once for the system setup. If it hasn't, the app shows the command to run.
 
 ### Uninstall
 

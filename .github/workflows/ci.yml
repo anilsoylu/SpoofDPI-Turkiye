@@ -4,6 +4,11 @@ name: ci
 # tested too. Free for a public repo.
 on:
   pull_request:
+    # Docs-only changes need no macOS runner (its queue can take minutes).
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'icon.png'
   workflow_dispatch:
 
 permissions:

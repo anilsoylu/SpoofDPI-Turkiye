@@ -63,7 +63,7 @@ struct MenuBarPanel: View {
         VStack(alignment: .leading, spacing: 16) {
             header
 
-            if state.cliInstalled {
+            if state.installed {
                 heroSection
                 domainsSection
             } else {

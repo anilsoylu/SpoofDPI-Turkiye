@@ -488,3 +488,13 @@ func TestMenubarDefaultPortMatchesGo(t *testing.T) {
 		}
 	}
 }
+
+func TestMenubarHelperPathMatchesGo(t *testing.T) {
+	m := regexp.MustCompile(`static let helperPath = "([^"]*)"`).FindStringSubmatch(read(t, swiftDir+"/AppState.swift"))
+	if m == nil {
+		t.Fatal("AppState.swift: helperPath not found")
+	}
+	if m[1] != macos.HelperPath {
+		t.Errorf("AppState.swift helperPath = %q, internal/macos HelperPath = %q", m[1], macos.HelperPath)
+	}
+}
