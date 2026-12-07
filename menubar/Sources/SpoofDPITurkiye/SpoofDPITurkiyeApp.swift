@@ -51,12 +51,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - Uygulama
 
+// SwiftUI App/Scene yok: boş bir Settings sahnesi bile açılışta pencere
+// gösteriyordu. Arayüzün tamamı popover'da; AppKit döngüsü yeterli.
 @main
-struct SpoofDPITurkiyeApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-
-    var body: some Scene {
-        // Arayüz AppDelegate'teki popover'dadır; SwiftUI'nin sahne istemesi için boş.
-        Settings { EmptyView() }
+enum SpoofDPITurkiyeMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
     }
 }
