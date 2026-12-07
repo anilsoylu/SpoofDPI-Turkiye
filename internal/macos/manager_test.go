@@ -142,7 +142,7 @@ func (s *adminSandbox) callLines() []string {
 // adminScripts are the three scripts that clean up a legacy pf.conf patch.
 func adminScripts(pfConf string) map[string]string {
 	return map[string]string{
-		"install":   InstallScript(pfConf, "/x/tpws", "anil"),
+		"install":   InstallScript(pfConf, "anil"),
 		"upgrade":   refreshHelperScript(pfConf),
 		"uninstall": UninstallScript(pfConf),
 	}
@@ -250,7 +250,7 @@ func TestRefreshHelperOnlyWritesHelper(t *testing.T) {
 // never moved into place.
 func TestInstallScriptWritesHelperAndSudoers(t *testing.T) {
 	t.Parallel()
-	script := InstallScript("", "/x/tpws", "anil")
+	script := InstallScript("", "anil")
 	t.Run("valid", func(t *testing.T) {
 		t.Parallel()
 		s := newAdminSandbox(t)

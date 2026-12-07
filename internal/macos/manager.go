@@ -119,8 +119,8 @@ func Status() (string, error) {
 //
 // It does not write the LaunchDaemon plist: the helper's write_plist is the
 // only producer, and `helper start <port>` writes it with the current port.
-func InstallScript(pfConf string, tpwsBin string, sudoUser string) string {
-	helper := HelperScript(tpwsBin, engine.HostlistPath(), engine.ExcludePath())
+func InstallScript(pfConf string, sudoUser string) string {
+	helper := ExpectedHelper()
 	sudoers := SudoersRule(sudoUser)
 
 	var b strings.Builder

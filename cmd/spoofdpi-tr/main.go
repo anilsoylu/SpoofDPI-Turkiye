@@ -160,16 +160,14 @@ func runInstall() error {
 	}
 
 	// Root install, one admin dialog.
-	if err := installSystemFiles(cfg); err != nil {
+	if err := installSystemFiles(); err != nil {
 		return err
 	}
 
 	// Start (passwordless).
-	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
+	if err := startProtection(cfg); err != nil {
 		return fmt.Errorf("başlatma hatası: %w", err)
 	}
-	setWanted(true)
-	warnAutostart(syncAutostart(cfg))
 
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("\n✓ Kuruldu ve başlatıldı. ⚠ Hiç domain seçili değil — 'spoofdpi-tr add <domain>' ekleyin.\n")
@@ -182,7 +180,7 @@ func runInstall() error {
 
 // installSystemFiles places the helper and sudoers rule in one admin dialog and
 // cleans up a legacy pf.conf patch in the same dialog.
-func installSystemFiles(cfg *config.Config) error {
+func installSystemFiles() error {
 	// An unreadable pf.conf skips the legacy cleanup.
 	pfConf, _ := os.ReadFile(macos.PFConfPath)
 
@@ -191,11 +189,20 @@ func installSystemFiles(cfg *config.Config) error {
 		return err
 	}
 
-	tpwsBin := engine.BinPath()
-
-	script := macos.InstallScript(string(pfConf), tpwsBin, user)
+	script := macos.InstallScript(string(pfConf), user)
 	fmt.Println("\nSistem dosyaları yükleniyor — yönetici parolası istenebilir (tek seferlik)...")
 	return macos.RunAdmin(script, "SpoofDPI Türkiye kurulum izni")
+}
+
+// startProtection turns protection on and records the intent. Only On's error
+// is returned; once protection is on, later failures are only warnings.
+func startProtection(cfg *config.Config) error {
+	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
+		return err
+	}
+	setWanted(true)
+	warnAutostart(syncAutostart(cfg))
+	return nil
 }
 
 func runOn() error {
@@ -206,12 +213,9 @@ func runOn() error {
 	if !installedSystemFiles() {
 		return fmt.Errorf("kurulu değil — önce 'spoofdpi-tr install' çalıştırın")
 	}
-	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
+	if err := startProtection(cfg); err != nil {
 		return err
 	}
-	// Protection is on; later failures are only warnings.
-	setWanted(true)
-	warnAutostart(syncAutostart(cfg))
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("⚠ Hiç domain seçili değil — bypass hiçbir trafiği etkilemez.\n")
 	} else {
