@@ -46,8 +46,8 @@ struct MenuBarPanel: View {
             }
         }
         .frame(width: 332)
-        // MenuBarExtra(.window) does not resize while content height animates,
-        // which clips the panel; always report the full ideal height instead.
+        // Report the full ideal height so the hosting popover sizes to the
+        // content (NSHostingController.sizingOptions = .preferredContentSize).
         .fixedSize(horizontal: false, vertical: true)
         // Pencere her açıldığında durumu tazele: servis app dışında
         // değişmiş olabilir (terminal, reboot) — stale yeşil tik önlenir.
