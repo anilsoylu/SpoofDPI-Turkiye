@@ -187,3 +187,38 @@ func TestValidateMode(t *testing.T) {
 		}
 	}
 }
+
+func TestRunModeUnknownIsApp(t *testing.T) {
+	for _, m := range []string{"", "Always", "ALWAYS", "boot", "app"} {
+		if got := (&Config{Mode: m}).RunMode(); got != ModeApp {
+			t.Errorf("Mode=%q için app bekleniyordu, bulundu %q", m, got)
+		}
+	}
+	if got := (&Config{Mode: "always"}).RunMode(); got != ModeAlways {
+		t.Errorf("always bekleniyordu, bulundu %q", got)
+	}
+}
+
+func TestWantedRoundTrip(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Wanted != nil {
+		t.Fatalf("kaydedilmemiş niyet nil olmalı, bulundu %v", *c.Wanted)
+	}
+	for _, v := range []bool{true, false} {
+		c.Wanted = &v
+		if err := c.Save(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Wanted == nil || *got.Wanted != v {
+			t.Errorf("wanted=%v bekleniyordu, bulundu %v", v, got.Wanted)
+		}
+	}
+}

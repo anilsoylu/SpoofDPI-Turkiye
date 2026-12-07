@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/blocklist"
@@ -33,7 +34,7 @@ func main() {
 	case "on", "start":
 		err = runOn()
 	case "off", "stop":
-		err = runOff()
+		err = runOff(args)
 	case "status":
 		err = runStatus()
 	case "add":
@@ -209,9 +210,9 @@ func runOn() error {
 	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
 		return err
 	}
-	if err := syncAutostart(cfg); err != nil {
-		return err
-	}
+	// Koruma açıldı; bundan sonraki hatalar uyarıdır (durum zaten değişti).
+	setWanted(cfg, true)
+	warnAutostart(syncAutostart(cfg))
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("⚠ Hiç domain seçili değil — bypass hiçbir trafiği etkilemez.\n")
 	} else {
@@ -220,16 +221,31 @@ func runOn() error {
 	return nil
 }
 
-func runOff() error {
+// setWanted, koruma niyetini config'e yazar; başarısızlık yalnızca uyarıdır.
+func setWanted(cfg *config.Config, v bool) {
+	cfg.Wanted = &v
+	if err := cfg.Save(); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ koruma niyeti kaydedilemedi: %v\n", err)
+	}
+}
+
+// runOff, korumayı kapatır. --keep-intent (dahili; uygulama çıkışı) niyeti
+// değiştirmez, böylece sonraki açılışta koruma geri gelir.
+func runOff(args []string) error {
 	if !installedSystemFiles() {
 		return fmt.Errorf("kurulu değil — önce 'spoofdpi-tr install' çalıştırın")
 	}
 	if err := macos.Off(); err != nil {
 		return err
 	}
-	if err := macos.AutostartOff(); err != nil {
-		return err
+	if !hasFlag(args, "--keep-intent") {
+		if cfg, err := config.Load(); err != nil {
+			fmt.Fprintf(os.Stderr, "⚠ koruma niyeti kaydedilemedi: %v\n", err)
+		} else {
+			setWanted(cfg, false)
+		}
 	}
+	warnAutostart(macos.AutostartOff())
 	fmt.Println("✓ Kapalı — 443 trafiği doğrudan akıyor.")
 	return nil
 }
@@ -477,23 +493,30 @@ func refreshIfRunning(cfg *config.Config) error {
 				"  Yeni ayarları etkinleştirmek için: spoofdpi-tr on\n", err)
 		return nil
 	}
-	if err := syncAutostart(cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "⚠ açılışta başlatma güncellenemedi: %v\n", err)
-	}
+	warnAutostart(syncAutostart(cfg))
 	fmt.Println("✓ Servis yeni ayarlarla yeniden yüklendi.")
 	return nil
 }
 
 // runWatch, <pid> ölünce korumayı kapatan bekçiyi başlatır (dahili komut).
 func runWatch(args []string) error {
-	pid := 0
 	if len(args) != 1 {
 		return fmt.Errorf("kullanım: spoofdpi-tr watch <pid>")
 	}
-	if _, err := fmt.Sscanf(args[0], "%d", &pid); err != nil {
-		return fmt.Errorf("geçersiz pid: %s", args[0])
+	pid, err := parsePid(args[0])
+	if err != nil {
+		return err
 	}
 	return macos.Watch(pid)
+}
+
+// parsePid, yalnızca tamsayı ve >= 1 olan pid'i kabul eder.
+func parsePid(s string) (int, error) {
+	pid, err := strconv.Atoi(s)
+	if err != nil || pid < 1 {
+		return 0, fmt.Errorf("geçersiz pid: %s", s)
+	}
+	return pid, nil
 }
 
 // syncAutostart, boot işini moda göre yazar: always → açılışta start (güncel
@@ -531,11 +554,21 @@ func runMode(args []string) error {
 		// always modunda bekçi olmamalı; uygulama kapanınca korumayı kapatırdı.
 		_ = macos.Unwatch()
 		if macos.IsRunning() {
-			return macos.Autostart(cfg.Port)
+			warnAutostart(macos.Autostart(cfg.Port))
+		} else {
+			fmt.Println("Not: açılışta başlatma, koruma açıldıktan sonra etkinleşir — 'spoofdpi-tr on'.")
 		}
 		return nil
 	}
-	return macos.AutostartOff()
+	warnAutostart(macos.AutostartOff())
+	return nil
+}
+
+// warnAutostart, boot işi hatasını (mod zaten kaydedildi) uyarı olarak yazar.
+func warnAutostart(err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "⚠ açılışta başlatma güncellenemedi: %v\n", err)
+	}
 }
 
 // installedSystemFiles, helper'ın yerinde olup olmadığını döndürür (kurulum işareti).

@@ -22,6 +22,9 @@ type Config struct {
 	// uygulaması açıkken) ya da ModeAlways (açılışta da kendiliğinden başlar).
 	// Boş/eksik değer ModeApp sayılır; bkz. RunMode.
 	Mode string `json:"mode,omitempty"`
+	// Wanted, kullanıcının koruma niyetidir: `on` true, `off` false yazar.
+	// Uygulama açılışta niyet true ise korumayı geri açar. nil = hiç kaydedilmemiş.
+	Wanted *bool `json:"wanted,omitempty"`
 }
 
 // Çalışma modları.
@@ -38,12 +41,13 @@ func ValidateMode(m string) error {
 	return nil
 }
 
-// RunMode, etkin modu döndürür; boş değer ModeApp'e eşlenir.
+// RunMode, etkin modu döndürür; yalnızca tam "always" ModeAlways'tır, boş ya da
+// bilinmeyen her değer ModeApp'e eşlenir.
 func (c *Config) RunMode() string {
-	if c.Mode == "" {
-		return ModeApp
+	if c.Mode == ModeAlways {
+		return ModeAlways
 	}
-	return c.Mode
+	return ModeApp
 }
 
 // Default, ilk kurulumda kullanılan makul Türkiye varsayılanlarını döndürür.
