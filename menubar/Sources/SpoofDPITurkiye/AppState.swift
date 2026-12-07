@@ -128,7 +128,11 @@ final class AppState: ObservableObject {
     // Çıkış kancası (applicationWillTerminate; oturum kapatma/kapanışta da
     // tetiklenir): app modunda koruma açıksa SENKRON kapatır, niyete dokunmaz.
     func stopForQuit() {
-        guard cliInstalled, mode == "app", isServiceRunning() else { return }
+        // Mod uygulama açıkken terminalden değişmiş olabilir (spoofdpi-tr mode
+        // always); bayat değere göre always modda korumayı kapatmamak için
+        // config ve durum yeniden okunur.
+        refresh()
+        guard cliInstalled, mode == "app", running else { return }
         CLI.off()
     }
 
