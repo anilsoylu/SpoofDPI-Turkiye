@@ -120,9 +120,9 @@ ${args}
 	<key>RunAtLoad</key>
 	<true/>
 	<key>StandardOutPath</key>
-	<string>/tmp/spoofdpi-tr-boot.out.log</string>
+	<string>/var/log/spoofdpi-tr-boot.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/spoofdpi-tr-boot.err.log</string>
+	<string>/var/log/spoofdpi-tr-boot.err.log</string>
 </dict>
 </plist>
 EOF
@@ -237,9 +237,9 @@ write_plist() {
 	<key>ProcessType</key>
 	<string>Adaptive</string>
 	<key>StandardOutPath</key>
-	<string>/tmp/spoofdpi-tr-tpws.out.log</string>
+	<string>/var/log/spoofdpi-tr-tpws.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/spoofdpi-tr-tpws.err.log</string>
+	<string>/var/log/spoofdpi-tr-tpws.err.log</string>
 </dict>
 </plist>
 EOF
@@ -378,7 +378,7 @@ case "$cmd" in
     daemon_start "$port"
     if ! verify_listen "$port"; then
       echo "HATA: tpws ${port} portunu dinlemiyor (daemon baslatilamadi)." >&2
-      echo "Teshis: launchctl print system/${DAEMON_ID} ve /tmp/spoofdpi-tr-tpws.err.log" >&2
+      echo "Teshis: launchctl print system/${DAEMON_ID} ve /var/log/spoofdpi-tr-tpws.err.log" >&2
       exit 1
     fi
     # pfctl -f her çağrıda "Use of -f option..." bilgi satırını stderr'e basar;

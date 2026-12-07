@@ -507,8 +507,8 @@ func TestHelperAutostartPlist(t *testing.T) {
 		"<string>start</string>",
 		"<string>1234</string>",
 		"<key>RunAtLoad</key>",
-		"/tmp/spoofdpi-tr-boot.out.log",
-		"/tmp/spoofdpi-tr-boot.err.log",
+		"/var/log/spoofdpi-tr-boot.out.log",
+		"/var/log/spoofdpi-tr-boot.err.log",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("boot plist %q içermeli:\n%s", want, data)
