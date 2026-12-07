@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -222,5 +223,18 @@ func TestSaveWritesEmptyDomainsNotNull(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"domains": null`) || !strings.Contains(string(raw), `"domains": []`) {
 		t.Errorf(`want "domains": [] in saved file, got:\n%s`, raw)
+	}
+}
+
+func TestSplitDomains(t *testing.T) {
+	valid, rejected := SplitDomains([]string{
+		" Discord.com ", "*.discord.gg", "discord.com", "", "  ",
+		"foo", " evil.com;rm ", "a b.com",
+	})
+	if want := []string{"discord.com", "discord.gg"}; !reflect.DeepEqual(valid, want) {
+		t.Errorf("valid: want %v, got %v", want, valid)
+	}
+	if want := []string{"foo", "evil.com;rm", "a b.com"}; !reflect.DeepEqual(rejected, want) {
+		t.Errorf("rejected: want %v, got %v", want, rejected)
 	}
 }

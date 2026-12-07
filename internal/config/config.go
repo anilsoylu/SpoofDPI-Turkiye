@@ -63,23 +63,31 @@ func Default() *Config {
 // dropped silently, so unchecked user text never reaches the root helper, PF or
 // the line-based hostlist file.
 func NormalizeDomains(in []string) []string {
+	valid, _ := SplitDomains(in)
+	return valid
+}
+
+// SplitDomains normalizes like NormalizeDomains and also returns the trimmed
+// original entries that were dropped as invalid. Empty entries and duplicates
+// are skipped silently and are not reported as rejected.
+func SplitDomains(in []string) (valid, rejected []string) {
 	seen := map[string]bool{}
-	var out []string
-	for _, d := range in {
-		d = strings.ToLower(strings.TrimSpace(d))
+	for _, raw := range in {
+		d := strings.ToLower(strings.TrimSpace(raw))
 		d = strings.TrimPrefix(d, "*.")
 		d = strings.TrimPrefix(d, ".")
 		if d == "" || seen[d] {
 			continue
 		}
 		if !ValidDomain(d) {
+			rejected = append(rejected, strings.TrimSpace(raw))
 			continue
 		}
 		seen[d] = true
-		out = append(out, d)
+		valid = append(valid, d)
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(valid)
+	return valid, rejected
 }
 
 // ValidDomain reports whether a normalized domain is a safe, syntactically

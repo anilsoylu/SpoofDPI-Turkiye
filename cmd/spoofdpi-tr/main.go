@@ -142,6 +142,7 @@ func runInstall() error {
 	}
 
 	// Custom domains.
+	var rejected []string
 	if add, _ := p.AskYesNo("Özel domain eklemek ister misiniz?", false); add {
 		for {
 			line, _ := p.AskLine("  Domain (boş bırak=bitir)")
@@ -151,7 +152,8 @@ func runInstall() error {
 			domains = append(domains, line)
 		}
 	}
-	cfg.Domains = config.NormalizeDomains(domains)
+	cfg.Domains, rejected = config.SplitDomains(domains)
+	warnRejected(rejected)
 
 	if err := cfg.Save(); err != nil {
 		return err
@@ -285,12 +287,35 @@ func runAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Domains = config.NormalizeDomains(append(cfg.Domains, args...))
+	domains, rejected, err := mergeDomains(cfg.Domains, args)
+	warnRejected(rejected)
+	if err != nil {
+		return err
+	}
+	cfg.Domains = domains
 	if err := cfg.Save(); err != nil {
 		return err
 	}
 	fmt.Printf("✓ Eklendi. Toplam %d domain.\n", len(cfg.Domains))
 	return refreshIfRunning(cfg)
+}
+
+// mergeDomains adds the valid args to base. It fails when args were given but
+// none is valid, so a typo can never wipe or silently skip the user's list.
+// No args at all is allowed (set with no args clears the list).
+func mergeDomains(base, args []string) (domains, rejected []string, err error) {
+	valid, rejected := config.SplitDomains(args)
+	if len(args) > 0 && len(valid) == 0 {
+		return nil, rejected, fmt.Errorf("geçerli alan adı yok, yapılandırma değişmedi")
+	}
+	domains = config.NormalizeDomains(append(append([]string{}, base...), valid...))
+	return domains, rejected, nil
+}
+
+func warnRejected(rejected []string) {
+	for _, r := range rejected {
+		fmt.Fprintf(os.Stderr, "⚠ geçersiz alan adı atlandı: %s\n", r)
+	}
 }
 
 func runRemove(args []string) error {
@@ -324,7 +349,12 @@ func runSet(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Domains = config.NormalizeDomains(args)
+	domains, rejected, err := mergeDomains(nil, args)
+	warnRejected(rejected)
+	if err != nil {
+		return err
+	}
+	cfg.Domains = domains
 	if err := cfg.Save(); err != nil {
 		return err
 	}
