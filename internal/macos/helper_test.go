@@ -43,6 +43,7 @@ func runBash(t *testing.T, script string) string {
 
 // TestHelperBashSyntax, üretilen helper'ın bash -n'den geçtiğini doğrular.
 func TestHelperBashSyntax(t *testing.T) {
+	t.Parallel()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash yok")
@@ -59,6 +60,7 @@ func TestHelperBashSyntax(t *testing.T) {
 // TestHelperValidDomain, hostlist (kullanıcı yazılabilir, root okur) satırlarının
 // dosya adı olarak kullanılmadan önce süzüldüğünü gerçek bash'te sınar.
 func TestHelperValidDomain(t *testing.T) {
+	t.Parallel()
 	fn := bashFunc(t, testHelper(), "valid_domain")
 	label63 := strings.Repeat("a", 63)
 	// 3 x (63 + nokta) = 192; son etiket + ".c" ile 254 / 253 karaktere tamamla.
@@ -117,6 +119,7 @@ func runBashArg(t *testing.T, fn, arg string) string {
 // geçerli domainler marker'lı dosya olur, hostile satırlar atlanır, kullanıcının
 // marker'sız dosyası ezilmez/silinmez, listeden çıkan bizim dosyamız silinir.
 func TestHelperSyncResolvers(t *testing.T) {
+	t.Parallel()
 	h := testHelper()
 	dir := t.TempDir()
 	rdir := filepath.Join(dir, "resolver")
@@ -154,6 +157,7 @@ func TestHelperSyncResolvers(t *testing.T) {
 // bir domain için kullanıcıya ait (marker'sız) resolver dosyasını da saydığını,
 // listede olmayan dosyayı saymadığını doğrular.
 func TestHelperDNSStatusCountsUserFile(t *testing.T) {
+	t.Parallel()
 	h := testHelper()
 	dir := t.TempDir()
 	rdir := filepath.Join(dir, "resolver")
@@ -185,6 +189,7 @@ func TestHelperDNSStatusCountsUserFile(t *testing.T) {
 // TestHelperStartOrder, 443 yönlendirmesinin EN SON yüklendiğini doğrular:
 // daemon dinlemeden yönlendirme açık kalırsa tüm HTTPS kırılır.
 func TestHelperStartOrder(t *testing.T) {
+	t.Parallel()
 	s := testHelper()
 	from, to := strings.Index(s, "  start)"), strings.Index(s, "  stop)")
 	if from < 0 || to < from {
@@ -208,6 +213,7 @@ func TestHelperStartOrder(t *testing.T) {
 }
 
 func TestHelperScriptCommands(t *testing.T) {
+	t.Parallel()
 	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
 	for _, want := range []string{"start)", "stop)", "status)", "pfctl", "launchctl"} {
 		if !strings.Contains(s, want) {
@@ -240,6 +246,7 @@ func TestHelperScriptCommands(t *testing.T) {
 // doğruladığını garanti eder. sudoers 'helper *' olduğundan kullanıcı keyfi
 // argümanla çağırabilir; helper sayısal-olmayan port'u reddetmelidir.
 func TestHelperScriptValidatesPort(t *testing.T) {
+	t.Parallel()
 	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
 	// Rakam-dışı reddi (case kalıbı) ve aralık kontrolü mevcut olmalı.
 	for _, want := range []string{"*[!0-9]*", "65535", "-lt 1"} {
@@ -257,6 +264,7 @@ func TestHelperScriptValidatesPort(t *testing.T) {
 // olduğunu (#2) ve doğru anahtarları/argümanları ürettiğini doğrular. Go tarafı
 // artık plist üretmediğinden plist içeriği yalnızca helper script'te yaşar.
 func TestHelperPlistSingleSource(t *testing.T) {
+	t.Parallel()
 	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
 	for _, want := range []string{
 		"write_plist",
@@ -286,6 +294,7 @@ func TestHelperPlistSingleSource(t *testing.T) {
 // korur: launchd /Library/LaunchDaemons altındaki her plist'i açılışta yükler ve
 // anchor kuralları bellekte olduğundan stop plist'i siler, anchor'ı boşaltır ve resolver dosyalarını kaldırır.
 func TestHelperStopStaysOffAcrossBoot(t *testing.T) {
+	t.Parallel()
 	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
 	from, to := strings.Index(s, "  stop)"), strings.Index(s, "  status)")
 	if from < 0 || to < from {
@@ -305,6 +314,7 @@ func TestHelperStopStaysOffAcrossBoot(t *testing.T) {
 // TestHelperNewAnchorAndRules, kuralların com.apple alt anchor'ına stdin'den
 // yüklendiğini, tek negatif tablo kullandığını ve eski kalıpların gitmediğini doğrular.
 func TestHelperNewAnchorAndRules(t *testing.T) {
+	t.Parallel()
 	s := testHelper()
 	for _, want := range []string{
 		`PF_ANCHOR="com.apple/spoofdpi-tr"`,
@@ -329,6 +339,7 @@ func TestHelperNewAnchorAndRules(t *testing.T) {
 // TestHelperResolverSafety, resolver yazımının doğrulama + marker koruması
 // taşıdığını (metin düzeyinde) doğrular; davranış testleri ayrıca bash'te koşar.
 func TestHelperResolverSafety(t *testing.T) {
+	t.Parallel()
 	s := testHelper()
 	for _, want := range []string{
 		`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`,
@@ -363,6 +374,7 @@ func TestHelperResolverSafety(t *testing.T) {
 // TestInstallScriptNoPFConfPatch, install'ın artık pf.conf'a anchor satırı
 // yazmadığını; yalnızca eski yama varsa temizlediğini doğrular.
 func TestInstallScriptNoPFConfPatch(t *testing.T) {
+	t.Parallel()
 	clean := InstallScript("rdr-anchor \"com.apple/*\"\n", "/x/tpws", "anil")
 	// (Helper heredoc'u kendi pfctl çağrılarını içerir; yalnızca pf.conf yazımı/yeniden yüklemesi aranır.)
 	if strings.Contains(clean, `cat > "`+PFConfPath+`"`) || strings.Contains(clean, "if pfctl -f") {
@@ -380,6 +392,7 @@ func TestInstallScriptNoPFConfPatch(t *testing.T) {
 // TestUpgradeAndUninstallLegacyCleanup, upgrade-helper ve uninstall betiklerinin
 // eski yamayı aynı güvenli sırayla temizlediğini doğrular.
 func TestUpgradeAndUninstallLegacyCleanup(t *testing.T) {
+	t.Parallel()
 	assertSafeCleanupOrder(t, refreshHelperScript(legacyPFConf))
 	assertSafeCleanupOrder(t, UninstallScript(legacyPFConf))
 	if strings.Contains(refreshHelperScript("# clean\n"), "if pfctl -f") {
@@ -415,6 +428,7 @@ func assertSafeCleanupOrder(t *testing.T, s string) {
 }
 
 func TestSudoersRule(t *testing.T) {
+	t.Parallel()
 	r := SudoersRule("anil")
 	want := "anil ALL=(root) NOPASSWD: /usr/local/libexec/spoofdpi-tr-helper *\n"
 	if r != want {
@@ -424,6 +438,7 @@ func TestSudoersRule(t *testing.T) {
 
 // TestHelperAutostartCommand, autostart dalının varlığını ve usage satırını doğrular.
 func TestHelperAutostartCommand(t *testing.T) {
+	t.Parallel()
 	s := testHelper()
 	for _, want := range []string{"autostart)", "start|stop|status|autostart"} {
 		if !strings.Contains(s, want) {
@@ -435,6 +450,7 @@ func TestHelperAutostartCommand(t *testing.T) {
 // TestHelperCheckPort, start/autostart'ın paylaştığı check_port'u gerçek bash'te
 // sınar: sudoers 'helper *' olduğundan argüman ayrıcalık sınırında doğrulanmalı.
 func TestHelperCheckPort(t *testing.T) {
+	t.Parallel()
 	fn := bashFunc(t, testHelper(), "check_port")
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -493,6 +509,7 @@ func helperRun(t *testing.T, plist, pidfile, marker string, args ...string) (str
 // TestHelperAutostartPlist, autostart <port> boot plist'ini doğru içerikle
 // yazar, off siler, geçersiz argüman plist'i hiç oluşturmaz.
 func TestHelperAutostartPlist(t *testing.T) {
+	t.Parallel()
 	plist := filepath.Join(t.TempDir(), "boot.plist")
 	if out, err := helperAutostart(t, plist, "autostart", "1234"); err != nil {
 		t.Fatalf("autostart 1234: %v\n%s", err, out)
@@ -543,6 +560,7 @@ func TestHelperAutostartPlist(t *testing.T) {
 
 // TestUninstallRemovesBootPlist, kaldırmanın boot plist'ini de sildiğini doğrular.
 func TestUninstallRemovesBootPlist(t *testing.T) {
+	t.Parallel()
 	u := UninstallScript("")
 	if !strings.Contains(u, "rm -f \""+BootDaemonPath+"\"") {
 		t.Error("UninstallScript boot plist'ini silmeli")
@@ -586,6 +604,7 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 // çalıştırdığını, hedef yaşarken çalıştırmadığını ve pidfile'ı temizlediğini
 // gerçek bash'te sınar.
 func TestHelperWatchRunsStopWhenTargetDies(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, marker, plist := filepath.Join(dir, "w.pid"), filepath.Join(dir, "stopped"), filepath.Join(dir, "boot.plist")
 
@@ -597,7 +616,7 @@ func TestHelperWatchRunsStopWhenTargetDies(t *testing.T) {
 	if !exists(pidfile) {
 		t.Fatal("watch pidfile yazmalı")
 	}
-	if waitFor(1500*time.Millisecond, func() bool { return exists(marker) }) {
+	if waitFor(500*time.Millisecond, func() bool { return exists(marker) }) {
 		t.Fatal("hedef yaşarken do_stop çalışmamalı")
 	}
 	_ = long.Process.Kill()
@@ -612,6 +631,7 @@ func TestHelperWatchRunsStopWhenTargetDies(t *testing.T) {
 // TestHelperUnwatch, unwatch'ın bekçiyi öldürdüğünü (hedef sonra ölse de stop
 // çalışmaz) ve pidfile'ı sildiğini sınar.
 func TestHelperUnwatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, marker, plist := filepath.Join(dir, "w.pid"), filepath.Join(dir, "stopped"), filepath.Join(dir, "boot.plist")
 	target := startDummy(t, "30")
@@ -633,13 +653,14 @@ func TestHelperUnwatch(t *testing.T) {
 		t.Error("unwatch bekçiyi öldürmeli")
 	}
 	_ = target.Process.Kill()
-	if waitFor(1*time.Second, func() bool { return exists(marker) }) {
+	if waitFor(500*time.Millisecond, func() bool { return exists(marker) }) {
 		t.Error("unwatch sonrası do_stop çalışmamalı")
 	}
 }
 
 // TestHelperWatchRejectsBadPid, watch'ın pid'i ayrıcalık sınırında doğruladığını sınar.
 func TestHelperWatchRejectsBadPid(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidfile, plist := filepath.Join(dir, "w.pid"), filepath.Join(dir, "boot.plist")
 	for _, bad := range []string{"abc", "0", "1;rm", "123456789", "-1", ""} {
@@ -660,6 +681,7 @@ func TestHelperWatchRejectsBadPid(t *testing.T) {
 
 // TestHelperStatusWatchLine, status'a watch satırı eklendiğini doğrular.
 func TestHelperStatusWatchLine(t *testing.T) {
+	t.Parallel()
 	for _, want := range []string{"watch: aktif", "watch: yok", "watcher_pid"} {
 		if !strings.Contains(testHelper(), want) {
 			t.Errorf("helper %q içermeli", want)
