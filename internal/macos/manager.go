@@ -47,12 +47,18 @@ func IsRunning() bool {
 	return strings.Contains(string(out), StatusTpwsRunning)
 }
 
-// ProtectionOn, helper status çıktısına göre korumanın gerçekten açık olup
-// olmadığını döndürür: tpws çalışıyor, PF anchor dolu VE split-DNS dosyaları
-// yerinde olmalı; biri eksikse 443 ya bypasssız akar, ya hiç akmaz ya da DNS
-// sahte IP döner. (IsRunning yalnızca tpws'i sorar.)
-func ProtectionOn(statusOut string) bool {
-	for _, want := range []string{StatusTpwsRunning, StatusAnchorLoaded, StatusDNSSet} {
+// ProtectionOn reports from the helper status output whether protection is
+// really on: tpws running, the PF anchor loaded and, when domainCount > 0, the
+// split-DNS files in place; with a missing half 443 either bypasses nothing,
+// never flows, or DNS returns the fake IP. With no domains there is nothing to
+// resolve, so the helper's "dns: bos" must not read as off. (IsRunning only
+// asks about tpws.)
+func ProtectionOn(statusOut string, domainCount int) bool {
+	wants := []string{StatusTpwsRunning, StatusAnchorLoaded}
+	if domainCount > 0 {
+		wants = append(wants, StatusDNSSet)
+	}
+	for _, want := range wants {
 		if !strings.Contains(statusOut, want) {
 			return false
 		}
