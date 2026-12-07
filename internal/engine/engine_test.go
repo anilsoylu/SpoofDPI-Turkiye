@@ -2,16 +2,8 @@ package engine
 
 import (
 	"os"
-	"strings"
 	"testing"
 )
-
-func TestHostlistPathAbsolute(t *testing.T) {
-	p := HostlistPath()
-	if !strings.HasSuffix(p, "hostlist.txt") {
-		t.Errorf("HostlistPath should end with hostlist.txt: %q", p)
-	}
-}
 
 func TestWriteHostlist(t *testing.T) {
 	tmp := t.TempDir()

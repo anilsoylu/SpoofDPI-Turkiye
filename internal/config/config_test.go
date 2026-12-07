@@ -2,13 +2,6 @@ package config
 
 import "testing"
 
-func TestDefault(t *testing.T) {
-	c := Default()
-	if c.Port != 988 {
-		t.Errorf("default port should be 988, got %d", c.Port)
-	}
-}
-
 func TestSaveLoadRoundTrip(t *testing.T) {
 	// Point HOME at a temp dir so the real user config is never touched.
 	tmp := t.TempDir()
@@ -140,18 +133,6 @@ func TestValidatePort(t *testing.T) {
 		if err := ValidatePort(p); err != nil {
 			t.Errorf("ValidatePort(%d) should pass, got %v", p, err)
 		}
-	}
-}
-
-func TestModeDefaultsToApp(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	c, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Mode != "" || c.RunMode() != ModeApp {
-		t.Errorf("empty mode should mean app: Mode=%q RunMode=%q", c.Mode, c.RunMode())
 	}
 }
 

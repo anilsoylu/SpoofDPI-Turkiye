@@ -12,7 +12,7 @@ func TestBuildFromSourceInvalidRepo(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
-	if err := BuildFromSource("file:///var/yok/olmayan-repo"); err == nil {
+	if err := BuildFromSource("file:///var/missing/nonexistent-repo"); err == nil {
 		t.Fatal("BuildFromSource should fail for an invalid repo")
 	}
 	if _, err := os.Stat(filepath.Join(tmp, ".spoofdpi-tr", "bin", "tpws")); !os.IsNotExist(err) {

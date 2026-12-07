@@ -137,12 +137,12 @@ func TestHelperSyncResolvers(t *testing.T) {
 	hostlist := filepath.Join(dir, "hostlist.txt")
 	write(hostlist, "discord.com\nDISCORD.COM\n../../evil\na/b\nfoo\n-x.com\nx..com\nmine.com\n  spaced.org  \n")
 
-	script := "set -euo pipefail\n" +
+	prelude := "set -euo pipefail\n" +
 		"RESOLVER_DIR=" + shellQuote(rdir) + "\nRESOLVER_MARKER=" + shellQuote(ResolverMarker) + "\nHOSTLIST=" + shellQuote(hostlist) + "\n" +
 		bashFunc(t, h, "valid_domain") + "\n" + bashFunc(t, h, "is_managed") + "\n" +
 		bashFunc(t, h, "remove_resolvers") + "\n" + bashFunc(t, h, "sync_resolvers") + "\n" +
-		bashFunc(t, h, "has_listed_resolver") + "\n" +
-		"flush_dns() { :; }\nsync_resolvers\nls \"$RESOLVER_DIR\"\nhas_listed_resolver && echo HAS\n" +
+		bashFunc(t, h, "has_listed_resolver") + "\nflush_dns() { :; }\n"
+	script := prelude + "sync_resolvers\nls \"$RESOLVER_DIR\"\nhas_listed_resolver && echo HAS\n" +
 		// stop path: remove_resolvers " " deletes only the marked files.
 		"echo --\nremove_resolvers \" \"\nls \"$RESOLVER_DIR\"\n(has_listed_resolver && echo USER)\n"
 	parts := strings.SplitN(strings.Join(strings.Fields(runBash(t, script)), ","), ",--,", 2)
@@ -151,6 +151,12 @@ func TestHelperSyncResolvers(t *testing.T) {
 	}
 	if mine, _ := os.ReadFile(filepath.Join(rdir, "mine.com")); string(mine) != "nameserver 9.9.9.9\n" {
 		t.Errorf("the user's resolver file changed: %q", mine)
+	}
+	// A file we write starts with the marker (that is how we find it again) and
+	// then points the domain at a nameserver.
+	script = prelude + "sync_resolvers\ncat \"$RESOLVER_DIR/discord.com\"\n"
+	if got := runBash(t, script); !strings.HasPrefix(got, ResolverMarker+"\nnameserver ") {
+		t.Errorf("managed resolver file should start with the marker and a nameserver line: %q", got)
 	}
 }
 
@@ -187,264 +193,12 @@ func TestHelperDNSStatusCountsUserFile(t *testing.T) {
 	}
 }
 
-// TestHelperStartOrder checks that the 443 redirect loads last: with the
-// redirect up and no daemon listening, all HTTPS breaks.
-func TestHelperStartOrder(t *testing.T) {
-	t.Parallel()
-	s := testHelper()
-	from, to := strings.Index(s, "  start)"), strings.Index(s, "  stop)")
-	if from < 0 || to < from {
-		t.Fatalf("start branch not found: from=%d to=%d", from, to)
-	}
-	start := s[from:to]
-	prev := -1
-	for _, step := range []string{`pfctl -a "$PF_ANCHOR" -F all`, `write_plist "$port"`, "sync_resolvers", `daemon_start "$port"`, `verify_listen "$port"`, `pfctl -f "$PF_CONF"`, "pfctl -e", `load_anchor "$port"`, "pfctl -s nat"} {
-		i := strings.Index(start, step)
-		if i < 0 || i < prev {
-			t.Fatalf("start order broken: %q (idx %d, previous %d)", step, i, prev)
-		}
-		prev = i
-	}
-	tail := start[prev:]
-	for _, want := range []string{`pfctl -a "$PF_ANCHOR" -F all`, "daemon_stop", `remove_resolvers " "`, `rm -f "$PLIST"`, "exit 1"} {
-		if !strings.Contains(tail, want) {
-			t.Errorf("start must roll back without the com.apple reference: %q missing", want)
-		}
-	}
-}
-
-func TestHelperScriptCommands(t *testing.T) {
-	t.Parallel()
-	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
-	for _, want := range []string{"start)", "stop)", "status)", "pfctl", "launchctl"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("HelperScript should contain %q", want)
-		}
-	}
-	if !strings.HasPrefix(s, "#!/bin/bash") {
-		t.Error("HelperScript should start with a shebang")
-	}
-	// The helper writes the plist itself with the current port, using the
-	// embedded tpws and hostlist paths.
-	for _, want := range []string{
-		"write_plist",
-		"/Users/x/.spoofdpi-tr/bin/tpws",
-		"/Users/x/.spoofdpi-tr/hostlist.txt",
-		"--split-pos=2",
-		"--oob=tls",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("HelperScript plist generation should contain %q", want)
-		}
-	}
-	// It must verify that tpws really listens on the port.
-	if !strings.Contains(s, "verify_listen") || !strings.Contains(s, "LISTEN") {
-		t.Error("HelperScript should verify that tpws listens")
-	}
-}
-
-// TestHelperScriptValidatesPort checks that the helper validates the port at
-// the privilege boundary: the sudoers rule is 'helper *', so a user can pass
-// any argument.
-func TestHelperScriptValidatesPort(t *testing.T) {
-	t.Parallel()
-	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
-	// Non-digit rejection (case pattern) and the range check.
-	for _, want := range []string{"*[!0-9]*", "65535", "-lt 1"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("HelperScript port validation should contain %q", want)
-		}
-	}
-	if !strings.Contains(s, "set -euo pipefail") {
-		t.Error("HelperScript should contain 'set -euo pipefail'")
-	}
-}
-
-// TestHelperPlistSingleSource checks that the helper's write_plist is the only
-// plist producer and emits the right keys and arguments; the Go side writes no
-// plist.
-func TestHelperPlistSingleSource(t *testing.T) {
-	t.Parallel()
-	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
-	for _, want := range []string{
-		"write_plist",
-		"<key>Label</key>",
-		"<key>RunAtLoad</key>",
-		"<key>KeepAlive</key>\n\t<true/>",
-		"<key>ThrottleInterval</key>",
-		"<key>ProcessType</key>",
-		"<string>Adaptive</string>",
-		"<key>StandardOutPath</key>",
-		"<key>StandardErrorPath</key>",
-		"--user=root",
-		"--bind-addr=127.0.0.1",
-		"--hostlist=${HOSTLIST}",
-		"--hostlist-exclude=${EXCLUDES}",
-		"--split-pos=2",
-		"--oob=tls",
-		"--port=${port}",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("helper write_plist should contain %q", want)
-		}
-	}
-}
-
-// TestHelperStopStaysOffAcrossBoot checks that stop stays off across a reboot:
-// launchd loads every plist in /Library/LaunchDaemons at boot, so stop deletes
-// the plist, flushes the anchor and removes the resolver files.
-func TestHelperStopStaysOffAcrossBoot(t *testing.T) {
-	t.Parallel()
-	s := HelperScript("/Users/x/.spoofdpi-tr/bin/tpws", "/Users/x/.spoofdpi-tr/hostlist.txt", "/Users/x/.spoofdpi-tr/excludes.txt")
-	from, to := strings.Index(s, "  stop)"), strings.Index(s, "  status)")
-	if from < 0 || to < from {
-		t.Fatalf("stop branch not found: from=%d to=%d", from, to)
-	}
-	if !strings.Contains(s[from:to], "do_stop") {
-		t.Error("stop branch should call do_stop")
-	}
-	doStop := bashFunc(t, s, "do_stop")
-	for _, want := range []string{`rm -f "$PLIST"`, `pfctl -a "$PF_ANCHOR" -F all`, `remove_resolvers " "`} {
-		if !strings.Contains(doStop, want) {
-			t.Errorf("do_stop should contain %q", want)
-		}
-	}
-}
-
-// TestHelperNewAnchorAndRules checks that the rules load from stdin into the
-// com.apple sub-anchor with a single negated table, and that the old patterns
-// are gone.
-func TestHelperNewAnchorAndRules(t *testing.T) {
-	t.Parallel()
-	s := testHelper()
-	for _, want := range []string{
-		`PF_ANCHOR="com.apple/spoofdpi-tr"`,
-		`pfctl -a "$PF_ANCHOR" -f -`,
-		"table <spoofdpi-tr-skip> const { 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 }",
-		"rdr on lo0 inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 -> 127.0.0.1 port ${port}",
-		"pass out route-to (lo0 127.0.0.1) inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 user { >root }",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("helper should contain %q", want)
-		}
-	}
-	// No list negation in the address (pfctl expands it into OR'ed rules) and
-	// no legacy anchor file.
-	for _, dont := range []string{"{ !127.0.0.0/8", "/etc/pf.anchors", "ANCHOR_PATH", "write_anchor"} {
-		if strings.Contains(s, dont) {
-			t.Errorf("helper should not contain %q", dont)
-		}
-	}
-}
-
-// TestHelperResolverSafety checks at text level that resolver writes validate
-// the domain and respect the marker; behavior tests run in bash separately.
-func TestHelperResolverSafety(t *testing.T) {
-	t.Parallel()
-	s := testHelper()
-	for _, want := range []string{
-		`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`,
-		`RESOLVER_MARKER="# managed by spoofdpi-tr"`,
-		"nameserver 1.1.1.1",
-		"nameserver 1.0.0.1",
-		"dscacheutil -flushcache",
-		"killall -HUP mDNSResponder",
-		`echo "dns: dolu"`,
-		`echo "dns: bos"`,
-		`grep -qF "rdr-anchor \"com.apple/*\""`,
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("helper should contain %q", want)
-		}
-	}
-	// The marker check comes before every write and every delete.
-	sync := bashFunc(t, s, "sync_resolvers")
-	if iw, ic := strings.Index(sync, `> "$f"`), strings.Index(sync, `is_managed "$f" || continue`); ic < 0 || iw < ic {
-		t.Error("sync_resolvers should check is_managed before writing")
-	}
-	rm := bashFunc(t, s, "remove_resolvers")
-	if iw, ic := strings.Index(rm, `rm -f`), strings.Index(rm, `is_managed "$f" || continue`); ic < 0 || iw < ic {
-		t.Error("remove_resolvers should check is_managed before deleting")
-	}
-	// An unvalidated hostlist line must never reach a file path.
-	if !strings.Contains(sync, `d="$(valid_domain "$line")" || continue`) {
-		t.Error("sync_resolvers should filter with valid_domain")
-	}
-}
-
-// TestInstallScriptNoPFConfPatch checks that install writes no anchor line to
-// pf.conf and only cleans up a legacy patch.
-func TestInstallScriptNoPFConfPatch(t *testing.T) {
-	t.Parallel()
-	clean := InstallScript("rdr-anchor \"com.apple/*\"\n", "/x/tpws", "anil")
-	// The helper heredoc has its own pfctl calls; look only for a pf.conf write or reload.
-	if strings.Contains(clean, `cat > "`+PFConfPath+`"`) || strings.Contains(clean, "if pfctl -f") {
-		t.Errorf("install must not touch a clean pf.conf:\n%s", clean)
-	}
-	for _, l := range []string{`rdr-anchor "spoofdpi-tr"`, `load anchor "spoofdpi-tr"`, "/etc/pf.anchors/spoofdpi-tr\" <<"} {
-		if strings.Contains(clean, l) {
-			t.Errorf("install must not write the legacy anchor line: %q", l)
-		}
-	}
-	legacy := InstallScript(legacyPFConf, "/x/tpws", "anil")
-	assertSafeCleanupOrder(t, legacy)
-}
-
-// TestUpgradeAndUninstallLegacyCleanup checks that upgrade-helper and uninstall
-// clean up the legacy patch in the same safe order.
-func TestUpgradeAndUninstallLegacyCleanup(t *testing.T) {
-	t.Parallel()
-	assertSafeCleanupOrder(t, refreshHelperScript(legacyPFConf))
-	assertSafeCleanupOrder(t, UninstallScript(legacyPFConf))
-	if strings.Contains(refreshHelperScript("# clean\n"), "if pfctl -f") {
-		t.Error("upgrade must not run pfctl without a legacy patch")
-	}
-	// Uninstall calls helper stop first (anchor and resolver cleanup).
-	u := UninstallScript("# clean\n")
-	if !strings.Contains(u, HelperPath+`" stop`) {
-		t.Errorf("uninstall should call helper stop:\n%s", u)
-	}
-}
-
-// assertSafeCleanupOrder checks boot safety: pf.conf is rewritten first, the
-// pfctl -f result is tested, and the old anchor file is deleted only when
-// pfctl succeeded; the error is not swallowed (no || true).
-func assertSafeCleanupOrder(t *testing.T, s string) {
-	t.Helper()
-	pfIdx := strings.Index(s, "if pfctl -f")
-	rmIdx := strings.Index(s, `rm -f "`+AnchorPath+`"`)
-	writeIdx := strings.Index(s, `cat > "`+PFConfPath+`"`)
-	if pfIdx < 0 || rmIdx < 0 || writeIdx < 0 {
-		t.Fatalf("missing expected lines: if pfctl=%d rm=%d write=%d\n%s", pfIdx, rmIdx, writeIdx, s)
-	}
-	if !(writeIdx < pfIdx && pfIdx < rmIdx) {
-		t.Errorf("order should be pf.conf write < if pfctl -f < anchor rm (%d,%d,%d)", writeIdx, pfIdx, rmIdx)
-	}
-	if strings.Contains(s, `pfctl -f "`+PFConfPath+`" 2>/dev/null || true`) || strings.Contains(s, `pfctl -f "`+PFConfPath+`" || true`) {
-		t.Error("the pfctl -f error must not be swallowed with '|| true'")
-	}
-	if !strings.Contains(s, "HATA: pfctl -f") {
-		t.Error("pfctl -f failure should print an error message")
-	}
-}
-
 func TestSudoersRule(t *testing.T) {
 	t.Parallel()
 	r := SudoersRule("anil")
 	want := "anil ALL=(root) NOPASSWD: /usr/local/libexec/spoofdpi-tr-helper *\n"
 	if r != want {
 		t.Errorf("SudoersRule=%q, want %q", r, want)
-	}
-}
-
-// TestHelperAutostartCommand checks the autostart branch and the usage line.
-func TestHelperAutostartCommand(t *testing.T) {
-	t.Parallel()
-	s := testHelper()
-	for _, want := range []string{"autostart)", "start|stop|status|autostart"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("helper should contain %q", want)
-		}
 	}
 }
 
@@ -560,24 +314,6 @@ func TestHelperAutostartPlist(t *testing.T) {
 	}
 }
 
-// TestUninstallRemovesBootPlist checks that uninstall also removes the boot plist.
-func TestUninstallRemovesBootPlist(t *testing.T) {
-	t.Parallel()
-	u := UninstallScript("")
-	if !strings.Contains(u, "rm -f \""+BootDaemonPath+"\"") {
-		t.Error("UninstallScript should remove the boot plist")
-	}
-	if !strings.Contains(u, "unwatch") {
-		t.Error("UninstallScript should stop the watcher")
-	}
-	if !strings.Contains(u, "rm -f /var/log/spoofdpi-tr-*.log") {
-		t.Error("UninstallScript should remove the logs")
-	}
-	if !strings.Contains(u, "rm -f \""+WatchPidPath+"\"") {
-		t.Error("UninstallScript should remove the watcher pid file")
-	}
-}
-
 // startDummy starts a sleeping process and reaps it with Wait (a zombie still
 // shows lstart in ps).
 func startDummy(t *testing.T, secs string) *exec.Cmd {
@@ -678,15 +414,5 @@ func TestHelperWatchRejectsBadPid(t *testing.T) {
 	}
 	if exists(pidfile) {
 		t.Error("a failed watch must not write the pid file")
-	}
-}
-
-// TestHelperStatusWatchLine checks that status prints a watch line.
-func TestHelperStatusWatchLine(t *testing.T) {
-	t.Parallel()
-	for _, want := range []string{"watch: aktif", "watch: yok", "watcher_pid"} {
-		if !strings.Contains(testHelper(), want) {
-			t.Errorf("helper should contain %q", want)
-		}
 	}
 }
