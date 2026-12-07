@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Ayarlar ekranı (popover içi inline — sheet YOK, BUG4 fix)
+// MARK: - Settings screen (inline in the popover, no sheet)
 
 struct SettingsScreen: View {
     @EnvironmentObject private var state: AppState
@@ -9,17 +9,17 @@ struct SettingsScreen: View {
 
     @State private var portValue: Int = 8080
 
-    // Kaydedilmemiş port değişikliği var mı? Sadece farklıysa "Uygula" aktif.
+    // Whether there is an unsaved port change; Apply is enabled only if it differs.
     private var portDirty: Bool { portValue != state.port }
 
-    // Port geçerli mi? (#6) UI, CLI'a göndermeden ÖNCE 1-65535 aralığını doğrular;
-    // geçersizse "Uygula" devre dışı kalır ve inline hata gösterilir (sessiz
-    // fail / desync yerine). Go tarafı da ValidatePort yapar (defense-in-depth).
+    // Whether the port is valid. The UI checks the 1-65535 range before calling the CLI;
+    // when invalid, Apply is disabled and an inline error shows, instead of failing
+    // silently. The Go side validates too (defense in depth).
     private var portValid: Bool { portValue >= 1 && portValue <= 65535 }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Başlık çubuğu — geri butonu güvenilir biçimde main'e döner.
+            // Title bar; the back button reliably returns to main.
             HStack {
                 Button {
                     onBack()
@@ -32,7 +32,7 @@ struct SettingsScreen: View {
                 Text(state.t("settings.title"))
                     .font(.headline)
                 Spacer()
-                // Simetri için görünmez yer tutucu.
+                // Invisible placeholder for symmetry.
                 Label(state.t("done"), systemImage: "chevron.left")
                     .labelStyle(.titleAndIcon)
                     .opacity(0)
@@ -44,8 +44,8 @@ struct SettingsScreen: View {
 
             Form {
                 Section {
-                    // Port — değer değiştir + "Uygula" ile async setPort
-                    // (her tuş vuruşunda servis yeniden başlatılmaz).
+                    // Port: edit the value, then apply with the Apply button (async setPort), so the service
+                    // is not restarted on every keystroke.
                     HStack {
                         Text(state.t("settings.port"))
                         Spacer()
@@ -59,7 +59,7 @@ struct SettingsScreen: View {
                             .disabled(state.busy)
                     }
 
-                    // Geçersiz port (aralık dışı) inline uyarısı (#6).
+                    // Inline warning for an out-of-range port.
                     if !portValid {
                         Text(state.t("settings.port.invalid"))
                             .font(.caption)
@@ -72,16 +72,15 @@ struct SettingsScreen: View {
                             ProgressView().controlSize(.small)
                         }
                         Button(state.t("btn.apply")) {
-                            // UI'da doğrulanmadan CLI'a gönderilmez (#6); buton
-                            // zaten geçersizken devre dışı, yine de savunma için
-                            // guard ile kontrol et.
+                            // Never send an unvalidated port to the CLI. The button is already disabled when
+                            // the port is invalid; this guard is defensive.
                             guard portValid else { return }
                             state.setPort(portValue)
                         }
                         .disabled(state.busy || !portDirty || !portValid)
                     }
 
-                    // Çalışma modu
+                    // Run mode
                     VStack(alignment: .leading, spacing: 6) {
                         Picker(state.t("settings.mode"), selection: Binding(
                             get: { state.mode },
@@ -98,7 +97,7 @@ struct SettingsScreen: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    // Dil
+                    // Language
                     Picker(state.t("settings.language"), selection: $state.lang) {
                         ForEach(Lang.allCases, id: \.self) { lang in
                             Text(lang.rawValue).tag(lang)
@@ -131,17 +130,17 @@ struct SettingsScreen: View {
         }
         .frame(height: 480)
         .onAppear { portValue = state.port }
-        // state.port harici değişirse (ör. refresh) alanı senkronla — ama
-        // kullanıcı düzenlerken değil: yalnızca busy değilken ve dirty değilken.
+        // Sync the field when state.port changes externally (e.g. refresh), but not while
+        // the user is editing: only when not busy and not dirty.
         .onChange(of: state.port) { _, newValue in
             if !state.busy { portValue = newValue }
         }
     }
 
-    // Kaldırma onayı AppKit modalıyla alınır: MenuBarExtra penceresi
-    // non-key/transient olduğundan SwiftUI .alert butonları tıklama almaz
-    // (dialog açılır ama "Kaldır" işlem yapmaz). NSAlert.runModal kendi
-    // event döngüsünde çalışır ve her zaman tıklanabilir.
+    // Uninstall confirmation uses an AppKit modal: the MenuBarExtra window is
+    // non-key/transient, so SwiftUI .alert buttons receive no clicks (the dialog opens
+    // but the Uninstall button does nothing). NSAlert.runModal runs its own event loop and is
+    // always clickable.
     private func confirmUninstall() {
         let alert = NSAlert()
         alert.messageText = state.t("uninstall.confirm")

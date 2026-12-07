@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Bağlantı testi ekranı (popover içi inline — sheet YOK, BUG4 fix)
+// MARK: - Connection test screen (inline in the popover, no sheet)
 
 struct ConnectionTestScreen: View {
     @EnvironmentObject private var state: AppState
@@ -14,7 +14,7 @@ struct ConnectionTestScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Başlık çubuğu — geri butonu güvenilir biçimde main'e döner.
+            // Title bar; the back button reliably returns to main.
             HStack {
                 Button {
                     onBack()

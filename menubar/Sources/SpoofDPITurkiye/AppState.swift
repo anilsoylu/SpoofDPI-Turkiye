@@ -2,19 +2,19 @@ import Foundation
 import SwiftUI
 import AppKit
 
-// MARK: - Config JSON modeli
+// MARK: - Config JSON model
 
-// Yalnızca app'in kullandığı alanlar (port + domains + mode). Go config'i ek alanlar
-// (enable_doh, dns_addr) da yazabilir; Codable bilinmeyen anahtarları yok sayar.
-// spoofdpi_version ARTIK YAZILMIYOR — zorunlu alan koymak decode'u bozardı.
+// Only the fields the app uses (port, domains, mode, wanted). The Go config may also
+// write extra fields (enable_doh, dns_addr); Codable ignores unknown keys. Do not add a
+// required field here: it would break decoding of existing config files.
 private struct ConfigJSON: Codable {
     var port: Int
-    var domains: [String]
-    var mode: String?   // "app" | "always"; "always" dışındaki her değer = app
-    var wanted: Bool?   // koruma niyeti (CLI on/off yazar); eksik = kaydedilmemiş
+    var domains: [String]?   // older CLI versions wrote null when the list was empty
+    var mode: String?   // "app" or "always"; any value other than "always" means app
+    var wanted: Bool?   // protection intent (written by CLI on/off); nil = never saved
 }
 
-// MARK: - Bağlantı testi sonucu
+// MARK: - Connection test result
 
 struct TestResult {
     var status: String   // "HTTP 200", "—", "..."
@@ -38,7 +38,6 @@ final class AppState: ObservableObject {
     @Published var lastMessage: String = ""
     @Published var testResults: [String: TestResult] = [:]
 
-    // Çeviri kısayolu
     func t(_ key: String) -> String {
         Localization.t(key, lang: lang)
     }
@@ -52,7 +51,7 @@ final class AppState: ObservableObject {
 
         if let cfg = Self.readConfig() {
             port = cfg.port
-            domains = cfg.domains
+            domains = cfg.domains ?? []
             mode = Self.runMode(cfg)
         } else {
             port = 988
@@ -70,9 +69,16 @@ final class AppState: ObservableObject {
         return try? JSONDecoder().decode(ConfigJSON.self, from: data)
     }
 
-    // Go'daki RunMode ile aynı: yalnızca tam "always" always'tır.
+    // Same as RunMode in Go: only the exact string "always" means always.
     private nonisolated static func runMode(_ cfg: ConfigJSON) -> String {
         cfg.mode == "always" ? "always" : "app"
+    }
+
+    // CLI calls block until the helper finishes (start can take seconds); run them
+    // off the main actor so the panel stays responsive.
+    @discardableResult
+    private func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await Task.detached(operation: work).value
     }
 
     private func watchFailedMessage() -> String {
@@ -81,31 +87,27 @@ final class AppState: ObservableObject {
             : "Crash watchdog could not start. Try: spoofdpi-tr upgrade-helper"
     }
 
-    // MARK: - Servis durumu
+    // MARK: - Service status
+
+    private static let protectionOnLine = "Koruma : acik"
 
     private func isServiceRunning() -> Bool {
-        // Koruma ancak tpws çalışıyor, PF anchor yüklü VE split-DNS dosyaları
-        // yerindeyken gerçekten açıktır; biri eksikse 443 ya bypasssız akar, ya
-        // hiç akmaz ya da DNS sahte IP döner. Eski kod
-        // gevşek kelime eşleşmesi yapıyor, bulamazsa launchctl'de etiketi görünce
-        // "açık" diyordu — bu yüzden kapalıyken açık görünüyordu.
+        // The CLI decides; the app only reads its verdict line.
         guard cliInstalled else { return false }
-        let out = CLI.status().out.lowercased()
-        return out.contains("tpws: calisiyor") && out.contains("pf-anchor: dolu")
-            && out.contains("dns: dolu")
+        return CLI.status().out.contains(Self.protectionOnLine)
     }
 
-    // MARK: - Aksiyonlar
+    // MARK: - Actions
 
     func toggle() {
         busy = true
         Task {
             let wasRunning = running
             if running {
-                let r = CLI.off()
+                let r = await offMain { CLI.off() }
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                let r = CLI.on()
+                let r = await offMain { CLI.on() }
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if lastMessage.isEmpty {
@@ -120,19 +122,19 @@ final class AppState: ObservableObject {
         }
     }
 
-    // Açılış kancası (applicationDidFinishLaunching, ilk refresh sonrası): app
-    // modunda niyet (config.json "wanted") açıksa koruma geri açılır; kapalıysa
-    // kapalı kalır. Niyet hiç kaydedilmemişse (eski sürümden geçiş) mevcut
-    // durumdan türetilir. sudo süreçleri açılışı geciktirmesin diye arka planda.
+    // Launch hook (applicationDidFinishLaunching, after the first refresh). In app mode,
+    // protection is restored if the saved intent (config.json "wanted") is on, and stays
+    // off otherwise. With no saved intent (upgrade from an older version) it is derived
+    // from the current state. Runs detached so sudo processes do not delay launch.
     func applyLaunchPolicy() {
         guard cliInstalled, mode == "app" else { return }
         let pid = ProcessInfo.processInfo.processIdentifier
         let wanted = Self.readConfig()?.wanted ?? running
         let wasRunning = running
-        // Açılış on/watch sürerken anahtar/yeniden başlat ile yarışmasın.
+        // Keep the toggle and restart actions from racing the launch on/watch calls.
         busy = true
         Task.detached { [weak self] in
-            // Önce bekçi (eski bekçiyi öldürür); koruma açıldığında hep gözetimde olsun.
+            // Start the watcher first (it kills any older one) so protection is always supervised.
             let w = CLI.watch(pid)
             let on = (wanted && !wasRunning) ? CLI.on() : nil
             await MainActor.run {
@@ -147,10 +149,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    // Çıkış kancası (applicationWillTerminate; oturum kapatma/kapanışta da
-    // tetiklenir): app modunda SENKRON kapatır ve bekçiyi durdurur; niyete
-    // dokunmaz (--keep-intent). Yalnızca modu config'ten okur: refresh() durum
-    // sorgusu (sudo) çıkışı geciktirirdi. Mod terminalden değişmiş olabilir.
+    // Quit hook (applicationWillTerminate; also fires on logout and shutdown). In app mode
+    // it turns protection off synchronously and stops the watcher, leaving the saved
+    // intent untouched (--keep-intent). It reads the mode from config.json instead of
+    // calling refresh(): the status query needs sudo and would delay logout/shutdown.
+    // The mode may have been changed from a terminal.
     func stopForQuit() {
         guard cliInstalled, let cfg = Self.readConfig(), Self.runMode(cfg) == "app" else { return }
         CLI.off(keepIntent: true)
@@ -161,37 +164,25 @@ final class AppState: ObservableObject {
         guard m != mode else { return }
         busy = true
         Task {
-            let r = CLI.mode(m)
+            let r = await offMain { CLI.mode(m) }
             if !r.ok {
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             } else if m == "app" {
-                if !CLI.watch(ProcessInfo.processInfo.processIdentifier).ok {
+                let pid = ProcessInfo.processInfo.processIdentifier
+                if !(await offMain { CLI.watch(pid) }).ok {
                     lastMessage = watchFailedMessage()
                 }
             } else {
-                CLI.unwatch()
+                await offMain { CLI.unwatch() }
             }
             refresh()
             busy = false
         }
     }
 
-    func restart() {
-        busy = true
-        Task {
-            // Niyete dokunma: on başarısız olursa kullanıcı kapatmış sayılmasın.
-            CLI.off(keepIntent: true)
-            let r = CLI.on()
-            lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-            refresh()
-            busy = false
-        }
-    }
-
-    // applyDomains, metni satırlara böler, CLI ile kaydeder+uygular, sonra
-    // config'ten okunan NORMALIZE edilmiş listeyi onSaved ile geri verir.
-    // Çağıran taraf bununla TextEditor metnini yalnızca KAYDET sonrası
-    // senkronlar (BUG3: kullanıcı yazarken ezilmez).
+    // applyDomains splits the text into lines, saves and applies it through the CLI, then
+    // hands the normalized list read back from config to onSaved. The caller syncs the
+    // TextEditor text only after a save, so typing is never overwritten.
     func applyDomains(_ text: String, onSaved: (([String]) -> Void)? = nil) {
         busy = true
         Task {
@@ -199,7 +190,7 @@ final class AppState: ObservableObject {
                 .components(separatedBy: .newlines)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
-            let r = CLI.set(lines)
+            let r = await offMain { CLI.set(lines) }
             lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             if lastMessage.isEmpty {
                 lastMessage = lang == .tr
@@ -215,45 +206,26 @@ final class AppState: ObservableObject {
     func uninstall() {
         busy = true
         Task {
-            CLI.uninstall()
-            lastMessage = lang == .tr ? "Kaldırıldı." : "Uninstalled."
+            let r = await offMain { CLI.uninstall() }
             refresh()
             busy = false
-            // Kaldırma sonrası ortada çalışmayan bir panel bırakma; çık.
-            // (@MainActor bağlamında main thread'de çalışır.)
+            guard r.ok else {
+                // Nothing was removed (e.g. the admin dialog was cancelled); stay open.
+                lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+                return
+            }
+            // Do not leave a broken panel running after uninstall; quit.
             NSApplication.shared.terminate(nil)
         }
     }
 
-    // MARK: - Eski yardımcılar (geriye uyumluluk)
-
-    func addDomain(_ domain: String) {
-        let trimmed = domain.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        busy = true
-        Task {
-            CLI.add(trimmed)
-            refresh()
-            busy = false
-        }
-    }
-
-    func removeDomain(_ domain: String) {
-        busy = true
-        Task {
-            CLI.remove(domain)
-            refresh()
-            busy = false
-        }
-    }
-
-    // setPort, portu değiştirir; servis çalışıyorsa CLI refreshIfRunning ile
-    // helper'ı yeni portla yeniden başlatır (BUG1 fix sayesinde plist + anchor
-    // birlikte güncellenir). Async; UI busy göstergesiyle donmaz.
+    // setPort changes the port; if the service is running, the CLI's refreshIfRunning
+    // restarts the helper on the new port (plist and anchor are updated together).
+    // Async, so the busy indicator does not freeze the UI.
     func setPort(_ p: Int, onDone: (() -> Void)? = nil) {
         busy = true
         Task {
-            let r = CLI.setPort(p)
+            let r = await offMain { CLI.setPort(p) }
             lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             if lastMessage.isEmpty {
                 lastMessage = lang == .tr ? "Port \(p) olarak ayarlandı." : "Port set to \(p)."
@@ -264,7 +236,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - Bağlantı testi
+    // MARK: - Connection test
 
     func runConnectionTests() {
         let targets: [(String, String)] = [

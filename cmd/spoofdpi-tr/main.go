@@ -13,7 +13,7 @@ import (
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/macos"
 )
 
-// version, derleme sırasında ldflags ile gömülür; varsayılan "dev".
+// version is set through ldflags at build time.
 var version = "dev"
 
 func main() {
@@ -30,7 +30,7 @@ func main() {
 	case "version", "-v", "--version":
 		fmt.Printf("spoofdpi-tr %s\n", version)
 	case "install":
-		err = runInstall(args)
+		err = runInstall()
 	case "on", "start":
 		err = runOn()
 	case "off", "stop":
@@ -47,9 +47,9 @@ func main() {
 		err = runSet(args)
 	case "port":
 		err = runPort(args)
-	case "watch": // dahili: menü çubuğu uygulaması kullanır
+	case "watch": // internal: used by the menu bar app
 		err = runWatch(args)
-	case "unwatch": // dahili
+	case "unwatch": // internal
 		err = macos.Unwatch()
 	case "mode":
 		err = runMode(args)
@@ -97,10 +97,9 @@ Komutlar:
 `)
 }
 
-// runInstall, interaktif kurulumu yürütür. Tek bir osascript admin diyaloğuyla
-// tüm sistem dosyalarını yerleştirir; sonrası parolasızdır.
-func runInstall(args []string) error {
-	_ = args
+// runInstall runs the interactive install: one admin dialog places all system
+// files, and everything after is passwordless.
+func runInstall() error {
 	p := cli.New(os.Stdin, os.Stdout)
 
 	cfg, err := config.Load()
@@ -111,12 +110,11 @@ func runInstall(args []string) error {
 	fmt.Println("SpoofDPI Türkiye kurulumu (tpws + PF)")
 	fmt.Println()
 
-	// tpws motoru hazır mı?
 	if !engine.IsInstalled() {
 		return fmt.Errorf("tpws motoru bulunamadı: %s — önce tpws'i bu yola yerleştirin", engine.BinPath())
 	}
 
-	// 1. Port sor (geçersizse tekrar sor).
+	// Ask for the port until it is valid.
 	for {
 		port, err := p.AskInt("tpws redirect portu", cfg.Port)
 		if err != nil {
@@ -130,7 +128,7 @@ func runInstall(args []string) error {
 		break
 	}
 
-	// 2. Kategori seç.
+	// Pick categories.
 	fmt.Println("\nHangi servisler bypass edilsin?")
 	var domains []string
 	for _, c := range blocklist.Categories() {
@@ -143,7 +141,8 @@ func runInstall(args []string) error {
 		}
 	}
 
-	// 3. Özel domain.
+	// Custom domains.
+	var rejected []string
 	if add, _ := p.AskYesNo("Özel domain eklemek ister misiniz?", false); add {
 		for {
 			line, _ := p.AskLine("  Domain (boş bırak=bitir)")
@@ -153,24 +152,22 @@ func runInstall(args []string) error {
 			domains = append(domains, line)
 		}
 	}
-	cfg.Domains = config.NormalizeDomains(domains)
+	cfg.Domains, rejected = config.SplitDomains(domains)
+	warnRejected(rejected)
 
-	// 4. Kaydet.
 	if err := cfg.Save(); err != nil {
 		return err
 	}
 
-	// 5. ROOT KURULUM — tek admin diyaloğu.
-	if err := installSystemFiles(cfg); err != nil {
+	// Root install, one admin dialog.
+	if err := installSystemFiles(); err != nil {
 		return err
 	}
 
-	// 6. Başlat (parolasız).
-	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
+	// Start (passwordless).
+	if err := startProtection(cfg); err != nil {
 		return fmt.Errorf("başlatma hatası: %w", err)
 	}
-	setWanted(true)
-	warnAutostart(syncAutostart(cfg))
 
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("\n✓ Kuruldu ve başlatıldı. ⚠ Hiç domain seçili değil — 'spoofdpi-tr add <domain>' ekleyin.\n")
@@ -181,10 +178,10 @@ func runInstall(args []string) error {
 	return nil
 }
 
-// installSystemFiles, helper ve sudoers'ı tek admin diyaloğuyla yerleştirir;
-// eski sürümün pf.conf yaması varsa aynı diyalogda temizler.
-func installSystemFiles(cfg *config.Config) error {
-	// Eski yama temizliği için mevcut pf.conf (okunamazsa temizlik atlanır).
+// installSystemFiles places the helper and sudoers rule in one admin dialog and
+// cleans up a legacy pf.conf patch in the same dialog.
+func installSystemFiles() error {
+	// An unreadable pf.conf skips the legacy cleanup.
 	pfConf, _ := os.ReadFile(macos.PFConfPath)
 
 	user, err := macos.CurrentUser()
@@ -192,13 +189,20 @@ func installSystemFiles(cfg *config.Config) error {
 		return err
 	}
 
-	tpwsBin := engine.BinPath()
-
-	// Plist'i install betiği YAZMAZ; install sonrası macos.On() çağrısı
-	// `helper start <port>` ile plist'i TEK KAYNAK olarak üretir (#2).
-	script := macos.InstallScript(string(pfConf), tpwsBin, user)
+	script := macos.InstallScript(string(pfConf), user)
 	fmt.Println("\nSistem dosyaları yükleniyor — yönetici parolası istenebilir (tek seferlik)...")
 	return macos.RunAdmin(script, "SpoofDPI Türkiye kurulum izni")
+}
+
+// startProtection turns protection on and records the intent. Only On's error
+// is returned; once protection is on, later failures are only warnings.
+func startProtection(cfg *config.Config) error {
+	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
+		return err
+	}
+	setWanted(true)
+	warnAutostart(syncAutostart(cfg))
+	return nil
 }
 
 func runOn() error {
@@ -209,12 +213,9 @@ func runOn() error {
 	if !installedSystemFiles() {
 		return fmt.Errorf("kurulu değil — önce 'spoofdpi-tr install' çalıştırın")
 	}
-	if err := macos.On(cfg.Port, cfg.Domains); err != nil {
+	if err := startProtection(cfg); err != nil {
 		return err
 	}
-	// Koruma açıldı; bundan sonraki hatalar uyarıdır (durum zaten değişti).
-	setWanted(true)
-	warnAutostart(syncAutostart(cfg))
 	if len(cfg.Domains) == 0 {
 		fmt.Printf("⚠ Hiç domain seçili değil — bypass hiçbir trafiği etkilemez.\n")
 	} else {
@@ -223,9 +224,9 @@ func runOn() error {
 	return nil
 }
 
-// setWanted, koruma niyetini config'e yazar; başarısızlık yalnızca uyarıdır.
-// Config taze okunur: macOS.On saniyeler sürer ve bu arada başka bir süreç
-// (uygulamadan domain/port kaydı) config'i değiştirmiş olabilir.
+// setWanted stores the protection intent; failure is only a warning. The
+// config is reloaded because macos.On takes seconds and the app may have saved
+// it meanwhile.
 func setWanted(v bool) {
 	cfg, err := config.Load()
 	if err == nil {
@@ -237,8 +238,8 @@ func setWanted(v bool) {
 	}
 }
 
-// runOff, korumayı kapatır. --keep-intent (dahili; uygulama çıkışı) niyeti
-// değiştirmez, böylece sonraki açılışta koruma geri gelir.
+// runOff turns protection off. --keep-intent (internal, app quit) leaves the
+// intent unchanged so protection returns at the next launch.
 func runOff(args []string) error {
 	if !installedSystemFiles() {
 		return fmt.Errorf("kurulu değil — önce 'spoofdpi-tr install' çalıştırın")
@@ -269,18 +270,13 @@ func runStatus() error {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "hata: durum okunamadı: %v\n", err)
 		} else {
-			protection := "kapali"
-			if macos.ProtectionOn(out) {
-				protection = "acik"
-			}
-			fmt.Printf("Koruma : %s\n", protection)
+			fmt.Println(macos.ProtectionLine(macos.ProtectionOn(out, len(cfg.Domains))))
 		}
 	} else {
 		fmt.Println("Kurulum: yok (install gerekli)")
 	}
-	// Kurulu helper eskiyse durum satırları (özellikle pf kontrolü) kör
-	// olabilir; kullanıcıyı tek seferlik yenilemeye yönlendir. Helper hiç
-	// yoksa (kurulum yok) uyarı basılmaz — yukarıda install önerildi zaten.
+	// A stale helper can report status wrongly (notably the pf check). A
+	// missing helper gets no warning; install was suggested above.
 	if stale, err := macos.HelperStale(); err == nil && stale {
 		fmt.Println("UYARI: helper güncel değil — yenileyin: spoofdpi-tr upgrade-helper")
 	}
@@ -295,12 +291,35 @@ func runAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Domains = config.NormalizeDomains(append(cfg.Domains, args...))
+	domains, rejected, err := mergeDomains(cfg.Domains, args)
+	warnRejected(rejected)
+	if err != nil {
+		return err
+	}
+	cfg.Domains = domains
 	if err := cfg.Save(); err != nil {
 		return err
 	}
 	fmt.Printf("✓ Eklendi. Toplam %d domain.\n", len(cfg.Domains))
 	return refreshIfRunning(cfg)
+}
+
+// mergeDomains adds the valid args to base. It fails when args were given but
+// none is valid, so a typo can never wipe or silently skip the user's list.
+// No args at all is allowed (set with no args clears the list).
+func mergeDomains(base, args []string) (domains, rejected []string, err error) {
+	valid, rejected := config.SplitDomains(args)
+	if len(args) > 0 && len(valid) == 0 {
+		return nil, rejected, fmt.Errorf("geçerli alan adı yok, yapılandırma değişmedi")
+	}
+	domains = config.NormalizeDomains(append(append([]string{}, base...), valid...))
+	return domains, rejected, nil
+}
+
+func warnRejected(rejected []string) {
+	for _, r := range rejected {
+		fmt.Fprintf(os.Stderr, "⚠ geçersiz alan adı atlandı: %s\n", r)
+	}
 }
 
 func runRemove(args []string) error {
@@ -334,7 +353,12 @@ func runSet(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Domains = config.NormalizeDomains(args)
+	domains, rejected, err := mergeDomains(nil, args)
+	warnRejected(rejected)
+	if err != nil {
+		return err
+	}
+	cfg.Domains = domains
 	if err := cfg.Save(); err != nil {
 		return err
 	}
@@ -361,15 +385,12 @@ func runPort(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("kullanım: spoofdpi-tr port <1-65535>")
 	}
-	n := 0
-	if _, err := fmt.Sscanf(args[0], "%d", &n); err != nil || args[0] == "" {
-		return fmt.Errorf("kullanım: spoofdpi-tr port <1-65535>")
-	}
-	cfg, err := config.Load()
+	n, err := parsePort(args[0])
 	if err != nil {
 		return err
 	}
-	if err := config.ValidatePort(n); err != nil {
+	cfg, err := config.Load()
+	if err != nil {
 		return err
 	}
 	cfg.Port = n
@@ -381,8 +402,8 @@ func runPort(args []string) error {
 }
 
 func runUninstall(args []string) error {
-	fi, _ := os.Stdin.Stat()
-	isTTY := (fi.Mode() & os.ModeCharDevice) != 0
+	fi, statErr := os.Stdin.Stat()
+	isTTY := statErr == nil && (fi.Mode()&os.ModeCharDevice) != 0
 	forceYes := hasFlag(args, "-y", "--yes")
 
 	if isTTY && !forceYes {
@@ -397,30 +418,39 @@ func runUninstall(args []string) error {
 		}
 	}
 
-	// Eski pf.conf yaması (varsa) mevcut içerikten çıkarılır.
-	if data, err := os.ReadFile(macos.PFConfPath); err == nil {
-		script := macos.UninstallScript(string(data))
-		fmt.Println("Sistem dosyaları kaldırılıyor — yönetici parolası istenebilir...")
-		if err := macos.RunAdmin(script, "SpoofDPI Türkiye kaldırma izni"); err != nil {
-			fmt.Fprintf(os.Stderr, "uyarı: sistem temizliği hatası: %v\n", err)
+	pfConf, pfErr := os.ReadFile(macos.PFConfPath)
+	return uninstall(pfConf, pfErr, macos.RunAdmin, func() error {
+		dir, err := config.Dir()
+		if err != nil {
+			return err
 		}
-	}
+		return os.RemoveAll(dir)
+	})
+}
 
-	// Kullanıcı config dizinini sil (tpws binary'si dahil).
-	if dir, err := config.Dir(); err == nil {
-		if err := os.RemoveAll(dir); err != nil {
-			fmt.Fprintf(os.Stderr, "uyarı: config silinemedi: %v\n", err)
-		}
+// uninstall runs the admin cleanup first and removes the user directory (which
+// holds the tpws binary the LaunchDaemon points at) only after it succeeded, so
+// a cancelled password dialog leaves a working install behind.
+func uninstall(pfConf []byte, pfErr error, runAdmin func(script, prompt string) error, removeUserDir func() error) error {
+	// The legacy pf.conf patch, if any, is removed from the current content;
+	// an unreadable pf.conf means no legacy cleanup, not no admin cleanup.
+	if pfErr != nil {
+		pfConf = nil
 	}
-
+	fmt.Println("Sistem dosyaları kaldırılıyor — yönetici parolası istenebilir...")
+	if err := runAdmin(macos.UninstallScript(string(pfConf)), "SpoofDPI Türkiye kaldırma izni"); err != nil {
+		return fmt.Errorf("sistem temizliği başarısız, hiçbir şey kaldırılmadı; tekrar deneyin: %w", err)
+	}
+	if err := removeUserDir(); err != nil {
+		fmt.Fprintf(os.Stderr, "uyarı: config silinemedi: %v\n", err)
+	}
 	fmt.Println("✓ Tamamen kaldırıldı.")
 	return nil
 }
 
-// runUpdateEngine, tpws motorunu son zapret kaynağından yeniden derleyip kurar.
-// Servis çalışıyorsa önce durdurulur, derleme sonrası (başarılı da olsa,
-// başarısız da olsa) eski haline döndürülür; derleme başarısızsa eski binary
-// yerinde kaldığından servis eski motorla devam eder.
+// runUpdateEngine rebuilds tpws from the latest zapret source. A running
+// service is stopped first and restarted afterwards, even when the build
+// fails (the old binary stays in place then).
 func runUpdateEngine() error {
 	running := installedSystemFiles() && macos.IsRunning()
 	if running {
@@ -448,11 +478,9 @@ func runUpdateEngine() error {
 	return nil
 }
 
-// runUpgradeHelper, diskteki helper güncel şablondan sapmışsa TEK yönetici
-// diyaloğuyla yeniler. Eski helper'la durum tespiti kör kalır (pf kapalıyken
-// bile "açık" raporu) ve stop sonrası açılış temizliği yapılmaz; yenileme
-// bunları kalıcı düzeltir. Eski sürümün pf.conf yaması varsa aynı diyalogda
-// temizlenir (sudoers/plist'e dokunulmaz).
+// runUpgradeHelper refreshes an outdated helper with one admin dialog. An old
+// helper can report "on" while pf is off and skips the boot cleanup after
+// stop. A legacy pf.conf patch is cleaned up in the same dialog.
 func runUpgradeHelper() error {
 	stale, err := macos.HelperStale()
 	if err != nil {
@@ -469,7 +497,7 @@ func runUpgradeHelper() error {
 		return fmt.Errorf("helper yenilenemedi: %w", err)
 	}
 	fmt.Println("✓ helper güncellendi.")
-	// Servis çalışıyorsa yeni helper'la yeniden başlat (anchor/resolver yenilenir).
+	// Restart a running service so the anchor and resolvers are rebuilt.
 	if wasRunning {
 		cfg, err := config.Load()
 		if err != nil {
@@ -480,13 +508,11 @@ func runUpgradeHelper() error {
 	return nil
 }
 
-// refreshIfRunning, servis çalışıyorsa yeni hostlist/port ile yeniden başlatır.
+// refreshIfRunning restarts a running service with the new hostlist and port.
 //
-// KISMİ BAŞARI (#3): config zaten DİSKE KAYDEDİLDİ (çağıran "✓ kaydedildi"
-// yazdı). Servis çalışıyorken canlı uygulama BAŞARISIZ olursa kullanıcı bunu
-// AÇIKÇA bilmeli: kaydedilen ayar çalışan servise uygulanamadı. Bu durumda
-// hata DÖNDÜRMEYİZ (config kaydı başarılı; süreç exit 1 ile "her şey bozuldu"
-// dememeli), bunun yerine net bir uyarı + düzeltme adımı yazarız.
+// Partial success: the config is already saved. If applying it to the running
+// service fails, we print a warning with the fix and return nil, so the process
+// does not exit 1 as if the save had failed.
 func refreshIfRunning(cfg *config.Config) error {
 	if !installedSystemFiles() || !macos.IsRunning() {
 		return nil
@@ -502,7 +528,7 @@ func refreshIfRunning(cfg *config.Config) error {
 	return nil
 }
 
-// runWatch, <pid> ölünce korumayı kapatan bekçiyi başlatır (dahili komut).
+// runWatch starts the watcher that stops protection when <pid> dies (internal).
 func runWatch(args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("kullanım: spoofdpi-tr watch <pid>")
@@ -514,7 +540,7 @@ func runWatch(args []string) error {
 	return macos.Watch(pid)
 }
 
-// parsePid, yalnızca tamsayı ve >= 1 olan pid'i kabul eder.
+// parsePid accepts only an integer >= 1.
 func parsePid(s string) (int, error) {
 	pid, err := strconv.Atoi(s)
 	if err != nil || pid < 1 {
@@ -523,8 +549,20 @@ func parsePid(s string) (int, error) {
 	return pid, nil
 }
 
-// syncAutostart, boot işini moda göre yazar: always → açılışta start (güncel
-// port); app → açılışta stop (çökme/güç kesintisinden kalanı temizler).
+// parsePort accepts only 1-65535 written as plain digits: no sign, space or suffix.
+func parsePort(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil || s[0] == '+' || s[0] == '-' {
+		return 0, fmt.Errorf("kullanım: spoofdpi-tr port <1-65535>")
+	}
+	if err := config.ValidatePort(n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// syncAutostart writes the boot job for the mode: always starts at boot on the
+// current port; app stops at boot, which cleans up after a crash or power loss.
 func syncAutostart(cfg *config.Config) error {
 	if cfg.RunMode() == config.ModeAlways {
 		return macos.Autostart(cfg.Port)
@@ -532,8 +570,9 @@ func syncAutostart(cfg *config.Config) error {
 	return macos.AutostartOff()
 }
 
-// runMode, çalışma modunu gösterir ya da değiştirir. Servis çalışırken always
-// boot işini yazar; app (ve servis kapalıyken) boot işini siler (zararsız).
+// runMode shows or changes the run mode. The always boot job is written only
+// while the service runs; app mode (or a stopped service) writes the harmless
+// stop-at-boot job.
 func runMode(args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -555,7 +594,7 @@ func runMode(args []string) error {
 		return nil
 	}
 	if cfg.Mode == config.ModeAlways {
-		// always modunda bekçi olmamalı; uygulama kapanınca korumayı kapatırdı.
+		// A watcher would stop protection when the app quits.
 		_ = macos.Unwatch()
 		if macos.IsRunning() {
 			warnAutostart(macos.Autostart(cfg.Port))
@@ -568,20 +607,20 @@ func runMode(args []string) error {
 	return nil
 }
 
-// warnAutostart, boot işi hatasını (mod zaten kaydedildi) uyarı olarak yazar.
+// warnAutostart prints a boot job error as a warning; the mode is already saved.
 func warnAutostart(err error) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "⚠ açılışta başlatma güncellenemedi: %v\n", err)
 	}
 }
 
-// installedSystemFiles, helper'ın yerinde olup olmadığını döndürür (kurulum işareti).
+// installedSystemFiles reports whether the helper exists, which marks an install.
 func installedSystemFiles() bool {
 	info, err := os.Stat(macos.HelperPath)
 	return err == nil && !info.IsDir()
 }
 
-// hasFlag, args içinde verilen bayraklardan biri var mı kontrol eder.
+// hasFlag reports whether args contains any of flags.
 func hasFlag(args []string, flags ...string) bool {
 	for _, a := range args {
 		for _, f := range flags {

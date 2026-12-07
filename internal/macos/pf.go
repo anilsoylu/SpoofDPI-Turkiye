@@ -1,32 +1,30 @@
-// Package macos, macOS Packet Filter (PF) kurallarını ve root helper script'ini
-// üreten saf fonksiyonlar sağlar. Bu dosyadaki fonksiyonlar yan etkisizdir
-// (metin üretir); gerçek pfctl çağrıları helper script'tedir.
+// Package macos generates the PF rules, the root helper script and the admin
+// install/uninstall scripts, and wraps the helper calls. The real pfctl calls
+// live in the helper script.
 package macos
 
 import "strings"
 
-// PFAnchor, kurallarımızın yüklendiği anchor'dır: Apple'ın kendi anchor'ının alt
-// anchor'ı. Stok /etc/pf.conf zaten `rdr-anchor "com.apple/*"` ve
-// `anchor "com.apple/*"` içerdiğinden pf.conf'a dokunmak gerekmez.
+// PFAnchor is a sub-anchor of Apple's own anchor: the stock /etc/pf.conf
+// already references "com.apple/*", so pf.conf stays untouched.
 const PFAnchor = "com.apple/spoofdpi-tr"
 
-// AppleRdrAnchorRef, ana kural setinin com.apple alt anchor'larını
-// değerlendirdiğini gösteren satırdır (`pfctl -s nat` çıktısında aranır).
+// AppleRdrAnchorRef is the line in `pfctl -s nat` showing the main ruleset
+// evaluates com.apple sub-anchors.
 const AppleRdrAnchorRef = `rdr-anchor "com.apple/*"`
 
-// ResolverDir ve ResolverMarker: bölünmüş DNS (split DNS) dosyaları. Marker
-// ilk satırdır; yalnızca marker'lı dosyalar bizimdir, kullanıcının dosyasına
-// dokunulmaz.
+// ResolverDir holds the split-DNS files. Only files whose first line is
+// ResolverMarker are ours; others are never touched.
 const (
 	ResolverDir    = "/etc/resolver"
 	ResolverMarker = "# managed by spoofdpi-tr"
 )
 
-// LEGACY: eski sürümler pf.conf'u yamalar ve /etc/pf.anchors/spoofdpi-tr
-// yazardı. Bu sabitler yalnızca o kalıntıları temizlemek içindir.
+// AnchorName and AnchorPath exist only to clean up leftovers: old versions
+// patched pf.conf and wrote /etc/pf.anchors/spoofdpi-tr.
 const AnchorName = "spoofdpi-tr"
 
-// Yol sabitleri — helper script ve manager bu yolları paylaşır.
+// Paths shared by the helper script and the manager.
 const (
 	AnchorPath       = "/etc/pf.anchors/" + AnchorName // legacy
 	PFConfPath       = "/etc/pf.conf"
@@ -34,20 +32,19 @@ const (
 	SudoersPath      = "/etc/sudoers.d/spoofdpi-tr"
 	LaunchDaemonPath = "/Library/LaunchDaemons/com.spoofdpi-tr.plist"
 	LaunchDaemonID   = "com.spoofdpi-tr"
-	// Açılışta başlatma işi (mode=always): helper autostart yazar/siler.
+	// Boot job for mode=always, written and removed by `helper autostart`.
 	BootDaemonPath = "/Library/LaunchDaemons/com.spoofdpi-tr.boot.plist"
 	BootDaemonID   = "com.spoofdpi-tr.boot"
-	// Bekçi (watch) sürecinin pid dosyası.
+	// Pid file of the watcher process.
 	WatchPidPath = "/var/run/spoofdpi-tr-watch.pid"
 )
 
-// HasLegacyAnchor, pf.conf'ta eski sürümden kalma anchor satırı olup olmadığını döndürür.
+// HasLegacyAnchor reports whether pfConf still holds an anchor line from an old version.
 func HasLegacyAnchor(pfConf string) bool {
 	return PFConfWithoutAnchor(pfConf) != pfConf
 }
 
-// PFConfWithoutAnchor, eklenen üç anchor satırını metinden çıkarır (uninstall).
-// Anchor'a ait herhangi bir satır içeren tüm satırlar atılır.
+// PFConfWithoutAnchor drops every line that references our legacy anchor.
 func PFConfWithoutAnchor(patched string) string {
 	src := strings.Split(patched, "\n")
 	var kept []string
@@ -61,8 +58,7 @@ func PFConfWithoutAnchor(patched string) string {
 	return strings.Join(kept, "\n")
 }
 
-// isAnchorLine, bir satırın bizim anchor referanslarımızdan biri olup olmadığını
-// belirler. Hem rdr-anchor/anchor/load anchor varyantlarını yakalar.
+// isAnchorLine matches the rdr-anchor, anchor and load anchor variants.
 func isAnchorLine(t string) bool {
 	q := `"` + AnchorName + `"`
 	if !strings.Contains(t, q) {

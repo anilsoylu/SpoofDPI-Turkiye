@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// legacyPFConf, eski sürümün yamaladığı pf.conf'u temsil eder.
+// legacyPFConf is the pf.conf an old version patched.
 const legacyPFConf = "scrub-anchor \"com.apple/*\"\nnat-anchor \"com.apple/*\"\nrdr-anchor \"com.apple/*\"\n" +
 	"rdr-anchor \"spoofdpi-tr\"\n" +
 	"dummynet-anchor \"com.apple/*\"\nanchor \"com.apple/*\"\nload anchor \"com.apple\" from \"/etc/pf.anchors/com.apple\"\n" +
@@ -14,25 +14,25 @@ const legacyPFConf = "scrub-anchor \"com.apple/*\"\nnat-anchor \"com.apple/*\"\n
 func TestPFConfWithoutAnchorRemoves(t *testing.T) {
 	restored := PFConfWithoutAnchor(legacyPFConf)
 	if strings.Contains(restored, `"spoofdpi-tr"`) {
-		t.Errorf("anchor satırları silinmedi:\n%s", restored)
+		t.Errorf("anchor lines were not removed:\n%s", restored)
 	}
 	for _, keep := range []string{`rdr-anchor "com.apple/*"`, `anchor "com.apple/*"`, `load anchor "com.apple"`} {
 		if !strings.Contains(restored, keep) {
-			t.Errorf("Apple satırı korunmalı: %q\n%s", keep, restored)
+			t.Errorf("Apple line should be kept: %q\n%s", keep, restored)
 		}
 	}
 }
 
 func TestHasLegacyAnchor(t *testing.T) {
 	if !HasLegacyAnchor(legacyPFConf) {
-		t.Error("eski anchor satırları algılanmalı")
+		t.Error("legacy anchor lines should be detected")
 	}
 	if HasLegacyAnchor(PFConfWithoutAnchor(legacyPFConf)) {
-		t.Error("temiz pf.conf'ta eski anchor algılanmamalı")
+		t.Error("a clean pf.conf should have no legacy anchor")
 	}
-	// com.apple/spoofdpi-tr alt anchor'ı pf.conf'ta geçmez ama geçse bile eski
-	// satır sayılmamalı (tam ad eşleşmesi).
+	// The com.apple/spoofdpi-tr sub-anchor must not count as legacy (exact
+	// name match).
 	if HasLegacyAnchor(`anchor "com.apple/spoofdpi-tr"` + "\n") {
-		t.Error("com.apple/spoofdpi-tr eski anchor sayılmamalı")
+		t.Error("com.apple/spoofdpi-tr must not count as a legacy anchor")
 	}
 }

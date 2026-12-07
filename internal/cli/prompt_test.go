@@ -9,7 +9,7 @@ func TestAskIntDefault(t *testing.T) {
 	p := New(strings.NewReader("\n"), &strings.Builder{})
 	n, err := p.AskInt("Port", 8080)
 	if err != nil || n != 8080 {
-		t.Errorf("boş girdi varsayılanı döndürmeli, bulundu %d err %v", n, err)
+		t.Errorf("empty input should return the default, got %d err %v", n, err)
 	}
 }
 
@@ -17,7 +17,7 @@ func TestAskIntValue(t *testing.T) {
 	p := New(strings.NewReader("9090\n"), &strings.Builder{})
 	n, _ := p.AskInt("Port", 8080)
 	if n != 9090 {
-		t.Errorf("9090 bekleniyordu, bulundu %d", n)
+		t.Errorf("want 9090, got %d", n)
 	}
 }
 
@@ -27,7 +27,7 @@ func TestAskYesNo(t *testing.T) {
 		p := New(strings.NewReader(in), &strings.Builder{})
 		got, _ := p.AskYesNo("Devam?", true)
 		if got != want {
-			t.Errorf("girdi %q için %v bekleniyordu, bulundu %v", in, want, got)
+			t.Errorf("input %q: want %v, got %v", in, want, got)
 		}
 	}
 }

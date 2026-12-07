@@ -9,31 +9,27 @@ import (
 	"strings"
 )
 
-// Config, spoofdpi-tr'nin kalıcı kullanıcı yapılandırmasıdır.
-// ~/.spoofdpi-tr/config.json içinde saklanır.
+// Config is the persistent user configuration, stored in ~/.spoofdpi-tr/config.json.
 type Config struct {
-	// Port, tpws motorunun dinleyeceği yerel TPROXY/redirect portu (varsayılan 988).
-	// PF, 443 trafiğini bu porta yönlendirir.
+	// Port is the local port tpws listens on; PF redirects 443 traffic to it.
 	Port int `json:"port"`
-	// Domains, tpws hostlist'ine yazılan, DPI-bypass uygulanacak alan adları
-	// (örn. "discord.com"). tpws "subdomain auto apply" yapar; düz domain yeterli.
+	// Domains go into the tpws hostlist; plain domains cover their subdomains.
 	Domains []string `json:"domains"`
-	// Mode, çalışma modudur: ModeApp (varsayılan; koruma yalnızca menü çubuğu
-	// uygulaması açıkken) ya da ModeAlways (açılışta da kendiliğinden başlar).
-	// Boş/eksik değer ModeApp sayılır; bkz. RunMode.
+	// Mode is ModeApp (protection only while the menu bar app runs) or
+	// ModeAlways (also starts at boot). Empty means ModeApp; see RunMode.
 	Mode string `json:"mode,omitempty"`
-	// Wanted, kullanıcının koruma niyetidir: `on` true, `off` false yazar.
-	// Uygulama açılışta niyet true ise korumayı geri açar. nil = hiç kaydedilmemiş.
+	// Wanted is the user's intent: `on` stores true, `off` false. The app
+	// restores protection at launch when it is true. nil means never saved.
 	Wanted *bool `json:"wanted,omitempty"`
 }
 
-// Çalışma modları.
+// Run modes.
 const (
 	ModeApp    = "app"
 	ModeAlways = "always"
 )
 
-// ValidateMode, modun bilinen değerlerden biri olduğunu denetler.
+// ValidateMode checks that m is a known mode.
 func ValidateMode(m string) error {
 	if m != ModeApp && m != ModeAlways {
 		return fmt.Errorf("mod %q geçersiz; %s ya da %s olmalı", m, ModeApp, ModeAlways)
@@ -41,8 +37,7 @@ func ValidateMode(m string) error {
 	return nil
 }
 
-// RunMode, etkin modu döndürür; yalnızca tam "always" ModeAlways'tır, boş ya da
-// bilinmeyen her değer ModeApp'e eşlenir.
+// RunMode returns the effective mode; anything but exactly "always" is ModeApp.
 func (c *Config) RunMode() string {
 	if c.Mode == ModeAlways {
 		return ModeAlways
@@ -50,55 +45,57 @@ func (c *Config) RunMode() string {
 	return ModeApp
 }
 
-// Default, ilk kurulumda kullanılan makul Türkiye varsayılanlarını döndürür.
-// Domains kasıtlı boştur; blocklist kategorileri sağlayacak.
+// Default returns the first-run configuration. Domains start empty; blocklist
+// categories fill them.
 func Default() *Config {
 	return &Config{
-		// 988 tpws redirect portu — yaygın geliştirici portlarıyla (8080/8081/19000
-		// Expo/Metro) çakışmaz. Kullanıcı 'port' komutuyla değiştirebilir.
+		// 988 avoids common developer ports (8080, 8081, 19000 for Expo/Metro).
 		Port:    988,
 		Domains: []string{},
 	}
 }
 
-// NormalizeDomains, ham domain listesini standart biçime getirir:
-// trim, lower, "*." / "." önek strip, boşları at, tekilleştir, sırala.
+// NormalizeDomains trims, lowercases, strips "*." and "." prefixes, drops
+// empty entries and duplicates, and sorts.
 //
-// GÜVENLİK: Yalnızca GEÇERLİ domainler (bkz. ValidDomain) korunur. Geçersiz
-// veya enjeksiyon karakterli girdiler (`evil.com;rm`, `$(...)`, boşluk, yeni
-// satır vb.) SESSİZCE ATILIR. Bu, root yetkili helper/PF/hostlist akışlarına
-// kontrolsüz kullanıcı metninin sızmasını önler (defense-in-depth) ve
-// hostlist dosyasının satır bütünlüğünü korur.
+// Security: only valid domains (see ValidDomain) are kept. Invalid or
+// injection-looking input (`evil.com;rm`, `$(...)`, whitespace, newlines) is
+// dropped silently, so unchecked user text never reaches the root helper, PF or
+// the line-based hostlist file.
 func NormalizeDomains(in []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, d := range in {
-		d = strings.ToLower(strings.TrimSpace(d))
+	valid, _ := SplitDomains(in)
+	return valid
+}
+
+// SplitDomains normalizes like NormalizeDomains and also returns the trimmed
+// original entries that were dropped as invalid. Empty entries and duplicates
+// are skipped silently and are not reported as rejected.
+func SplitDomains(in []string) (valid, rejected []string) {
+	seen, seenRejected := map[string]bool{}, map[string]bool{}
+	for _, raw := range in {
+		trimmed := strings.TrimSpace(raw)
+		d := strings.ToLower(trimmed)
 		d = strings.TrimPrefix(d, "*.")
 		d = strings.TrimPrefix(d, ".")
-		if d == "" || seen[d] {
+		if trimmed == "" || seen[d] || seenRejected[trimmed] {
 			continue
 		}
-		if !ValidDomain(d) {
+		if d == "" || !ValidDomain(d) {
+			seenRejected[trimmed] = true
+			rejected = append(rejected, trimmed)
 			continue
 		}
 		seen[d] = true
-		out = append(out, d)
+		valid = append(valid, d)
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(valid)
+	return valid, rejected
 }
 
-// ValidDomain, normalize edilmiş bir domain'in güvenli ve sözdizimsel olarak
-// geçerli bir host adı olup olmadığını döndürür. Kabul kriterleri:
-//   - yalnızca [a-z0-9.-] karakterleri (küçük harf; çağıran NormalizeDomains
-//     zaten ToLower uygular),
-//   - en az bir nokta (TLD ayıracı),
-//   - başında/sonunda nokta veya tire yok, ardışık nokta yok,
-//   - her etiket 1-63, toplam uzunluk <= 253.
-//
-// Bu, kabuk metakarakterleri (`;`, `|`, `$`, “ ` “, `(`, `)`, boşluk, yeni
-// satır) ve diğer enjeksiyon yüklerini reddeder.
+// ValidDomain reports whether a normalized domain is a safe, syntactically
+// valid host name: only [a-z0-9.-], at least one dot, no leading or trailing
+// dot or hyphen, no empty label, labels of 1-63 characters, 253 in total. This
+// rejects shell metacharacters and other injection payloads.
 func ValidDomain(d string) bool {
 	if len(d) == 0 || len(d) > 253 {
 		return false
@@ -116,7 +113,7 @@ func ValidDomain(d string) bool {
 		switch {
 		case c == '.':
 			if prevDot || labelLen == 0 {
-				return false // ardışık veya boş etiket
+				return false // empty label
 			}
 			prevDot = true
 			labelLen = 0
@@ -124,12 +121,12 @@ func ValidDomain(d string) bool {
 		case c >= 'a' && c <= 'z':
 		case c >= '0' && c <= '9':
 		case c == '-':
-			// Etiket başında/sonunda tire olamaz; nokta sınırlarını kontrol et.
+			// No hyphen at the start or end of a label.
 			if labelLen == 0 || (i+1 < len(d) && d[i+1] == '.') {
 				return false
 			}
 		default:
-			return false // izin verilmeyen karakter (enjeksiyon savunması)
+			return false // disallowed character
 		}
 		prevDot = false
 		labelLen++
@@ -140,7 +137,7 @@ func ValidDomain(d string) bool {
 	return true
 }
 
-// Dir, yapılandırma dizinini döndürür: ~/.spoofdpi-tr
+// Dir returns the configuration directory, ~/.spoofdpi-tr.
 func Dir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -149,7 +146,7 @@ func Dir() (string, error) {
 	return filepath.Join(home, ".spoofdpi-tr"), nil
 }
 
-// Path, config.json'un tam yolunu döndürür.
+// Path returns the config.json path.
 func Path() (string, error) {
 	dir, err := Dir()
 	if err != nil {
@@ -158,7 +155,7 @@ func Path() (string, error) {
 	return filepath.Join(dir, "config.json"), nil
 }
 
-// Load, config.json'u okur. Dosya yoksa Default() döndürür (hata değil).
+// Load reads config.json; a missing file yields Default, not an error.
 func Load() (*Config, error) {
 	p, err := Path()
 	if err != nil {
@@ -178,7 +175,7 @@ func Load() (*Config, error) {
 	return &c, nil
 }
 
-// ValidatePort, portun geçerli aralıkta olduğunu denetler.
+// ValidatePort checks that p is a valid TCP port.
 func ValidatePort(p int) error {
 	if p < 1 || p > 65535 {
 		return fmt.Errorf("port 1-65535 aralığında olmalı, verilen: %d", p)
@@ -186,7 +183,7 @@ func ValidatePort(p int) error {
 	return nil
 }
 
-// Save, yapılandırmayı diske yazar; dizini gerekirse oluşturur (0700).
+// Save writes the configuration, creating the directory (0700) if needed.
 func (c *Config) Save() error {
 	dir, err := Dir()
 	if err != nil {
@@ -198,6 +195,10 @@ func (c *Config) Save() error {
 	p, err := Path()
 	if err != nil {
 		return err
+	}
+	// A nil slice would marshal as null, which the menu bar app cannot decode.
+	if c.Domains == nil {
+		c.Domains = []string{}
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {

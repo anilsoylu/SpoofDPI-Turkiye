@@ -1,7 +1,5 @@
-// Package engine, tpws DPI-bypass motoru için saf yardımcılar sağlar.
-// tpws binary'si ~/.spoofdpi-tr/bin/tpws altında derli/hazır bulunur (PoC'de
-// doğrulanmıştır). Bu paket yalnızca yol/varlık ve hostlist helpers yapar;
-// kök (root) işlemleri helper script tarafından yürütülür.
+// Package engine locates the tpws binary and writes the hostlist and exclude
+// files it reads. Root operations live in the helper script.
 package engine
 
 import (
@@ -12,17 +10,22 @@ import (
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/config"
 )
 
-// BinPath, tpws binary'sinin tam yolunu döndürür: ~/.spoofdpi-tr/bin/tpws
-func BinPath() string {
-	home, err := os.UserHomeDir()
+// dataPath returns a path under config.Dir (~/.spoofdpi-tr), falling back to a
+// relative .spoofdpi-tr when the home directory cannot be resolved.
+func dataPath(parts ...string) string {
+	dir, err := config.Dir()
 	if err != nil {
-		// Home çözümlenemezse göreli olmayan en makul yedek; pratikte oluşmaz.
-		return filepath.Join(".spoofdpi-tr", "bin", "tpws")
+		dir = ".spoofdpi-tr"
 	}
-	return filepath.Join(home, ".spoofdpi-tr", "bin", "tpws")
+	return filepath.Join(append([]string{dir}, parts...)...)
 }
 
-// IsInstalled, tpws binary'sinin mevcut olup olmadığını döndürür.
+// BinPath returns the tpws binary path, ~/.spoofdpi-tr/bin/tpws.
+func BinPath() string {
+	return dataPath("bin", "tpws")
+}
+
+// IsInstalled reports whether the tpws binary exists.
 func IsInstalled() bool {
 	info, err := os.Stat(BinPath())
 	if err != nil {
@@ -31,20 +34,13 @@ func IsInstalled() bool {
 	return !info.IsDir()
 }
 
-// HostlistPath, tpws'in okuyacağı hostlist dosyasının tam yolunu döndürür:
-// ~/.spoofdpi-tr/hostlist.txt (mutlak; root tarafından okunabilir).
+// HostlistPath returns the absolute hostlist path, ~/.spoofdpi-tr/hostlist.txt.
 func HostlistPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		// Home çözümlenemezse göreli olmayan en makul yedek; pratikte oluşmaz.
-		return filepath.Join(".spoofdpi-tr", "hostlist.txt")
-	}
-	return filepath.Join(home, ".spoofdpi-tr", "hostlist.txt")
+	return dataPath("hostlist.txt")
 }
 
-// WriteHostlist, verilen domainleri (NormalizeDomains uygulanmış, her satır bir
-// domain) HostlistPath()'e yazar. Dizini gerekirse oluşturur. tpws "subdomain
-// auto apply" yaptığından düz domain yeterlidir.
+// WriteHostlist writes the normalized domains, one per line, to HostlistPath.
+// tpws applies subdomains automatically, so plain domains are enough.
 func WriteHostlist(domains []string) error {
 	path := HostlistPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

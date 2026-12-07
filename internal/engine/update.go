@@ -7,14 +7,12 @@ import (
 	"path/filepath"
 )
 
-// ZapretRepo, tpws motorunun derlendiği kaynaktır. install.sh içindeki
-// ZAPRET_REPO ile aynı değeri taşır; biri değişirse diğeri de güncellenmeli.
+// ZapretRepo is the source tpws is built from (pinned against install.sh by internal/contracts).
 const ZapretRepo = "https://github.com/bol-van/zapret"
 
-// BuildFromSource, zapret'i sığ klonlayıp `make mac` ile derler ve çıkan tpws
-// binary'sini BinPath()'e kurar (0755). Mevcut binary, kurulum BAŞARILI
-// olana kadar değiştirilmez; derleme başarısızsa eski binary yerinde kalır.
-// Yönetici yetkisi gerektirmez (kurulum ~ altına yapılır).
+// BuildFromSource shallow-clones zapret, builds tpws with `make mac` and
+// installs it at BinPath. The existing binary is replaced only after a
+// successful build. No admin rights needed.
 func BuildFromSource(repoURL string) error {
 	for _, bin := range []string{"git", "make"} {
 		if _, err := exec.LookPath(bin); err != nil {
@@ -23,7 +21,7 @@ func BuildFromSource(repoURL string) error {
 	}
 	if _, err := exec.LookPath("cc"); err != nil {
 		if _, err := exec.LookPath("clang"); err != nil {
-			return fmt.Errorf("C derleyicisi (cc/clang) bulunamadı (Xcode Command Line Tools): %w", err)
+			return fmt.Errorf("derleyici (cc/clang) bulunamadı (Xcode Command Line Tools): %w", err)
 		}
 	}
 

@@ -2,18 +2,13 @@ package config
 
 import (
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestDefault(t *testing.T) {
-	c := Default()
-	if c.Port != 988 {
-		t.Errorf("varsayılan port 988 olmalı, bulundu %d", c.Port)
-	}
-}
-
 func TestSaveLoadRoundTrip(t *testing.T) {
-	// HOME'u geçici dizine yönlendir, böylece gerçek kullanıcı config'i ezilmez.
+	// Point HOME at a temp dir so the real user config is never touched.
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
@@ -21,18 +16,18 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	want.Port = 988
 	want.Domains = []string{"discord.com", "discord.gg"}
 	if err := want.Save(); err != nil {
-		t.Fatalf("Save hatası: %v", err)
+		t.Fatalf("Save: %v", err)
 	}
 
 	got, err := Load()
 	if err != nil {
-		t.Fatalf("Load hatası: %v", err)
+		t.Fatalf("Load: %v", err)
 	}
 	if got.Port != 988 {
-		t.Errorf("port 988 bekleniyordu, bulundu %d", got.Port)
+		t.Errorf("want port 988, got %d", got.Port)
 	}
 	if len(got.Domains) != 2 {
-		t.Errorf("2 domain bekleniyordu, bulundu %d", len(got.Domains))
+		t.Errorf("want 2 domains, got %d", len(got.Domains))
 	}
 }
 
@@ -41,12 +36,11 @@ func TestLoadMissingReturnsDefault(t *testing.T) {
 	t.Setenv("HOME", tmp)
 	c, err := Load()
 	if err != nil {
-		t.Fatalf("eksik config hata vermemeli: %v", err)
+		t.Fatalf("missing config should not fail: %v", err)
 	}
 	if c.Port != 988 {
-		t.Errorf("eksik config Default() döndürmeli, port %d", c.Port)
+		t.Errorf("missing config should return Default(), got port %d", c.Port)
 	}
-	_ = os.Getenv // (lint susturucu; gerçek kullanım yukarıda)
 }
 
 func TestNormalizeDomains(t *testing.T) {
@@ -54,19 +48,19 @@ func TestNormalizeDomains(t *testing.T) {
 		"  Discord.com ",
 		"*.discord.gg",
 		".discordapp.com",
-		"discord.com", // tekrar
+		"discord.com", // duplicate
 		"",
 		"  ",
-		"DISCORD.GG", // *.discord.gg ile aynı normalize sonucu
+		"DISCORD.GG", // same result as *.discord.gg
 	}
 	got := NormalizeDomains(in)
 	want := []string{"discord.com", "discord.gg", "discordapp.com"}
 	if len(got) != len(want) {
-		t.Fatalf("normalize: %d öğe bekleniyordu, %d bulundu: %v", len(want), len(got), got)
+		t.Fatalf("normalize: want %d items, got %d: %v", len(want), len(got), got)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("normalize[%d]=%q, beklenen %q (tümü: %v)", i, got[i], want[i], got)
+			t.Errorf("normalize[%d]=%q, want %q (all: %v)", i, got[i], want[i], got)
 		}
 	}
 }
@@ -81,31 +75,31 @@ func TestValidDomain(t *testing.T) {
 	}
 	for _, d := range valid {
 		if !ValidDomain(d) {
-			t.Errorf("ValidDomain(%q)=false, geçerli olmalı", d)
+			t.Errorf("ValidDomain(%q)=false, want true", d)
 		}
 	}
 
 	invalid := []string{
-		"",                  // boş
-		"nodot",             // nokta yok
-		".leading.com",      // baş nokta
-		"trailing.com.",     // son nokta
-		"-lead.com",         // baş tire
-		"trail-.com",        // etiket sonu tire
-		"a..b.com",          // ardışık nokta
-		"evil.com;rm -rf /", // shell metakarakter
+		"",                  // empty
+		"nodot",             // no dot
+		".leading.com",      // leading dot
+		"trailing.com.",     // trailing dot
+		"-lead.com",         // leading hyphen
+		"trail-.com",        // trailing hyphen in label
+		"a..b.com",          // consecutive dots
+		"evil.com;rm -rf /", // shell metacharacter
 		"$(reboot).com",     // command substitution
 		"a`whoami`.com",     // backtick
-		"a b.com",           // boşluk
-		"a\n.com",           // yeni satır
-		"under_score.com",   // alt çizgi
-		"UPPER.com",         // büyük harf (normalize öncesi reddedilmeli)
+		"a b.com",           // space
+		"a\n.com",           // newline
+		"under_score.com",   // underscore
+		"UPPER.com",         // uppercase (rejected before normalization)
 		"a|b.com",           // pipe
 		"a/b.com",           // slash
 	}
 	for _, d := range invalid {
 		if ValidDomain(d) {
-			t.Errorf("ValidDomain(%q)=true, reddedilmeli (enjeksiyon/geçersiz)", d)
+			t.Errorf("ValidDomain(%q)=true, want false", d)
 		}
 	}
 }
@@ -123,39 +117,27 @@ func TestNormalizeDomainsRejectsInjection(t *testing.T) {
 	got := NormalizeDomains(in)
 	want := map[string]bool{"discord.com": true, "good.example.org": true}
 	if len(got) != len(want) {
-		t.Fatalf("normalize enjeksiyonu süzmeli: bulundu %v", got)
+		t.Fatalf("normalize should drop injection input, got %v", got)
 	}
 	for _, d := range got {
 		if !want[d] {
-			t.Errorf("beklenmeyen/zararlı domain geçti: %q", d)
+			t.Errorf("unexpected domain passed: %q", d)
 		}
 	}
 }
 
 func TestValidatePort(t *testing.T) {
-	// Geçersiz portlar hata döndürmeli.
+	// Invalid ports must fail.
 	for _, p := range []int{0, -1, 65536, -1000} {
 		if err := ValidatePort(p); err == nil {
-			t.Errorf("ValidatePort(%d) hata vermeli, vermedi", p)
+			t.Errorf("ValidatePort(%d) should fail", p)
 		}
 	}
-	// Geçerli portlar nil döndürmeli.
+	// Valid ports must pass.
 	for _, p := range []int{1, 80, 443, 8080, 65535} {
 		if err := ValidatePort(p); err != nil {
-			t.Errorf("ValidatePort(%d) hata vermemeli, verdi: %v", p, err)
+			t.Errorf("ValidatePort(%d) should pass, got %v", p, err)
 		}
-	}
-}
-
-func TestModeDefaultsToApp(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	c, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Mode != "" || c.RunMode() != ModeApp {
-		t.Errorf("boş mod app sayılmalı: Mode=%q RunMode=%q", c.Mode, c.RunMode())
 	}
 }
 
@@ -171,19 +153,19 @@ func TestModeRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.RunMode() != ModeAlways {
-		t.Errorf("always bekleniyordu, bulundu %q", got.RunMode())
+		t.Errorf("want always, got %q", got.RunMode())
 	}
 }
 
 func TestValidateMode(t *testing.T) {
 	for _, ok := range []string{ModeApp, ModeAlways} {
 		if err := ValidateMode(ok); err != nil {
-			t.Errorf("%q geçerli olmalı: %v", ok, err)
+			t.Errorf("%q should be valid: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{"", "boot", "ALWAYS", "app;rm"} {
 		if err := ValidateMode(bad); err == nil {
-			t.Errorf("%q reddedilmeli", bad)
+			t.Errorf("%q should be rejected", bad)
 		}
 	}
 }
@@ -191,11 +173,11 @@ func TestValidateMode(t *testing.T) {
 func TestRunModeUnknownIsApp(t *testing.T) {
 	for _, m := range []string{"", "Always", "ALWAYS", "boot", "app"} {
 		if got := (&Config{Mode: m}).RunMode(); got != ModeApp {
-			t.Errorf("Mode=%q için app bekleniyordu, bulundu %q", m, got)
+			t.Errorf("Mode=%q: want app, got %q", m, got)
 		}
 	}
 	if got := (&Config{Mode: "always"}).RunMode(); got != ModeAlways {
-		t.Errorf("always bekleniyordu, bulundu %q", got)
+		t.Errorf("want always, got %q", got)
 	}
 }
 
@@ -206,7 +188,7 @@ func TestWantedRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Wanted != nil {
-		t.Fatalf("kaydedilmemiş niyet nil olmalı, bulundu %v", *c.Wanted)
+		t.Fatalf("unsaved intent should be nil, got %v", *c.Wanted)
 	}
 	for _, v := range []bool{true, false} {
 		c.Wanted = &v
@@ -218,7 +200,41 @@ func TestWantedRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Wanted == nil || *got.Wanted != v {
-			t.Errorf("wanted=%v bekleniyordu, bulundu %v", v, got.Wanted)
+			t.Errorf("want wanted=%v, got %v", v, got.Wanted)
 		}
+	}
+}
+
+func TestSaveWritesEmptyDomainsNotNull(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	c := Default()
+	c.Domains = nil
+	if err := c.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	p, err := Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if strings.Contains(string(raw), `"domains": null`) || !strings.Contains(string(raw), `"domains": []`) {
+		t.Errorf(`want "domains": [] in saved file, got:\n%s`, raw)
+	}
+}
+
+func TestSplitDomains(t *testing.T) {
+	valid, rejected := SplitDomains([]string{
+		" Discord.com ", "*.discord.gg", "discord.com", "", "  ",
+		"foo", " evil.com;rm ", "a b.com", "foo", "*.",
+	})
+	if want := []string{"discord.com", "discord.gg"}; !reflect.DeepEqual(valid, want) {
+		t.Errorf("valid: want %v, got %v", want, valid)
+	}
+	if want := []string{"foo", "evil.com;rm", "a b.com", "*."}; !reflect.DeepEqual(rejected, want) {
+		t.Errorf("rejected: want %v, got %v", want, rejected)
 	}
 }

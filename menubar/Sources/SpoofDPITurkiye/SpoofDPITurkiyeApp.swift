@@ -2,12 +2,12 @@ import SwiftUI
 import AppKit
 import Combine
 
-// MARK: - AppDelegate (menü çubuğu simgesi + popover)
+// MARK: - AppDelegate (menu bar icon and popover)
 
-// MenuBarExtra(.window) yerine NSStatusItem + NSPopover: MenuBarExtra penceresi
-// içerik yüksekliği değişince ya içeriği kırpıyor ya da (küçülürken) alt
-// kenarına sabitlenip menü çubuğundan kopuyordu. Popover SwiftUI'nin ideal
-// boyutunu izler ve simgeye bağlı kalır.
+// NSStatusItem + NSPopover instead of MenuBarExtra(.window): the MenuBarExtra window
+// either clipped the content when its height changed or, when shrinking, stuck to
+// its bottom edge and detached from the menu bar. The popover follows SwiftUI's
+// ideal size and stays attached to the icon.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let state = AppState()
@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var iconUpdates: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Dock ikonu ve uygulama menüsünü gizle; sadece menü çubuğu simgesi
+        // Hide the Dock icon and app menu; only the menu bar icon remains.
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = editMenuBar()
 
@@ -40,14 +40,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.applyLaunchPolicy()
     }
 
-    // Çıkışta (Çıkış düğmesi, oturum kapatma, kapanış) app modunda korumayı
-    // senkron kapatır; süreç bitmeden CLI'ın dönmesi beklenir.
+    // On quit (Quit button, logout, shutdown) in app mode, protection is turned off
+    // synchronously; the process waits for the CLI to return.
     func applicationWillTerminate(_ notification: Notification) {
         state.stopForQuit()
     }
 
-    // Menüsüz uygulamada Cmd+C/V/X/A/Z kısayolları çalışmaz; görünmeyen bir
-    // Edit menüsü bunları metin alanlarına (TextEditor, port alanı) iletir.
+    // Cmd+C/V/X/A/Z do not work in an app without a menu; an invisible Edit menu
+    // forwards them to text fields (TextEditor, port field).
     private func editMenuBar() -> NSMenu {
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -69,21 +69,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            // TextEditor klavye odağı alabilsin diye uygulamayı öne al.
+            // Activate the app so the TextEditor can take keyboard focus.
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
 }
 
-// MARK: - Uygulama
+// MARK: - Application
 
-// SwiftUI App/Scene yok: boş bir Settings sahnesi bile açılışta pencere
-// gösteriyordu. Arayüzün tamamı popover'da; AppKit döngüsü yeterli.
+// No SwiftUI App/Scene: even an empty Settings scene opened a window at launch.
+// The whole UI lives in the popover, so the AppKit run loop is enough.
 @main
 @MainActor
 enum SpoofDPITurkiyeMain {
-    // NSApplication.delegate zayıf referanstır; delegate burada yaşar.
+    // NSApplication.delegate is a weak reference; the delegate lives here.
     private static let delegate = AppDelegate()
 
     static func main() {

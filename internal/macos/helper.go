@@ -2,46 +2,22 @@ package macos
 
 import (
 	"fmt"
-	"strings"
 )
 
-// HelperScript, root yetkisiyle çalışan bash helper script metnini üretir.
-// /usr/local/libexec/spoofdpi-tr-helper olarak yazılır (root:wheel 0755).
+// HelperScript renders the root helper (bash), installed as HelperPath
+// (root:wheel 0755) and run through a passwordless sudoers rule. All privileged
+// work (pfctl, launchctl, anchor and plist writes) happens inside it.
 //
-// Sudoers kuralı sayesinde bu script parolasız `sudo` ile çağrılabilir; tüm
-// ayrıcalıklı işlemler (pfctl, launchctl, anchor + plist dosyası yazımı) burada
-// yapılır.
+// tpwsBin, hostlist and excludes are baked in at install time, so every
+// `start <port>` can rewrite the plist with the current port. Hosts in
+// excludes (--hostlist-exclude) get a plain relay with no desync, for hosts
+// that are not blocked but break on a desynced handshake (the Discord update
+// CDN).
 //
-// tpwsBin, hostlist ve excludes install anında gömülür (kurulum kullanıcısına
-// göre sabit yollar). Böylece helper, plist'i HER `start <port>` çağrısında
-// GÜNCEL portla kendisi yeniden üretebilir (BUG1 fix): port değişince anchor
-// da plist de aynı porta hizalanır ve daemon taze başlar.
-//
-// excludes (--hostlist-exclude), desync'i tolere edemeyen ama engelli de
-// olmayan host'lara desync uygulanmamasını sağlar (düz relay); örn.
-// Discord güncelleme CDN'i desync'li handshake'e yanıt vermez.
-//
-// Komutlar:
-//
-//	start <tpwsPort>               : plist'i GÜNCEL portla yaz, pf'yi yükle+aktif et,
-//	                                 kuralları com.apple/spoofdpi-tr anchor'ına yükle,
-//	                                 split-DNS resolver dosyalarını yaz, tpws daemon'u
-//	                                 (yeniden) başlat ve portu gerçekten dinleyene
-//	                                 kadar doğrula.
-//	                                 Domainler tpws tarafından --hostlist
-//	                                 dosyasından okunur; daemon taze başladığında
-//	                                 güncel hostlist'i yeniden okur.
-//	stop                           : tpws daemon'u durdur, anchor'ı boşalt, resolver
-//	                                 dosyalarını ve plist'i sil ki açılışta koruma
-//	                                 kendiliğinden geri gelmesin.
-//	autostart <port>|off           : mode=always için açılışta `start <port>` çalıştıran
-//	                                 boot plist'ini yaz (şimdi yüklenmez) ya da sil.
-//	watch <pid>                    : <pid> ölünce (çökme/zorla kapatma) stop'u çalıştıran
-//	                                 ayrık bekçiyi başlat; unwatch onu durdurur.
-//	status                         : tpws çalışıyor mu + anchor dolu mu + dns dolu mu.
+// Commands: start <port>, stop, autostart <port>|off, watch <pid>, unwatch,
+// status.
 func HelperScript(tpwsBin, hostlist, excludes string) string {
-	// %[n]$s ile alan adlarını sabitlere bağlıyoruz; bash içindeki $1/$2 gibi
-	// değişkenler Go format dizisinde %% kaçışıyla korunur.
+	// Bash's own `%` characters are escaped as %% for Sprintf.
 	return fmt.Sprintf(`#!/bin/bash
 # spoofdpi-tr root helper — sudoers ile parolasız çağrılır.
 # Tüm ayrıcalıklı PF/launchctl işlemleri burada yapılır.
@@ -452,7 +428,7 @@ case "$cmd" in
       listening=1
     fi
     if launchctl print "system/${DAEMON_ID}" >/dev/null 2>&1 && [ "$listening" -eq 1 ]; then
-      echo "tpws: calisiyor"
+      echo %[15]q
     else
       echo "tpws: durdu"
     fi
@@ -464,7 +440,7 @@ case "$cmd" in
     if grep -q "Status: Enabled" <<<"$pf_info" \
        && grep -q rdr <<<"$anchor_nat" \
        && grep -qF %[10]q <<<"$main_nat"; then
-      echo "pf-anchor: dolu"
+      echo %[16]q
     else
       echo "pf-anchor: bos"
     fi
@@ -475,7 +451,7 @@ case "$cmd" in
     fi
     # DNS half: a resolver file exists for at least one listed domain.
     if has_listed_resolver; then
-      echo "dns: dolu"
+      echo %[17]q
     else
       echo "dns: bos"
     fi
@@ -486,24 +462,13 @@ case "$cmd" in
     ;;
 esac
 `, PFAnchor, PFConfPath, LaunchDaemonPath, LaunchDaemonID, tpwsBin, hostlist, excludes,
-		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath, WatchPidPath)
+		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath, WatchPidPath,
+		StatusTpwsRunning, StatusAnchorLoaded, StatusDNSSet)
 }
 
-// Plist üretimi TEK KAYNAK olarak helper'ın write_plist fonksiyonundadır (#2);
-// Go tarafı plist üretmez. Bkz. HelperScript içindeki write_plist.
-
-// SudoersRule, helper'ın parolasız çağrılmasını sağlayan sudoers satırını üretir.
-// /etc/sudoers.d/spoofdpi-tr olarak yazılır (chmod 440, visudo -cf ile doğrula).
+// SudoersRule returns the sudoers line that lets user run the helper without a
+// password. It is written to /etc/sudoers.d/spoofdpi-tr (chmod 440, checked
+// with visudo -cf).
 func SudoersRule(user string) string {
 	return fmt.Sprintf("%s ALL=(root) NOPASSWD: %s *\n", user, HelperPath)
-}
-
-// xmlEscape, plist string'leri için minimal XML kaçışı yapar.
-func xmlEscape(s string) string {
-	r := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-	)
-	return r.Replace(s)
 }

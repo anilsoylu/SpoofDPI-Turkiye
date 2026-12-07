@@ -25,8 +25,7 @@ spoofdpi-tr_0.1.0_darwin_x86_64.tar.gz
 checksums.txt
 ```
 
-Bu isimlendirme `install.sh` ve `uninstall.sh`'ın beklediği desenle birebir
-eşleşir — yani release çıktığı an `curl -fsSL .../install.sh | bash` çalışır.
+Release çıktığı an `curl -fsSL .../install.sh | bash` çalışır.
 
 ## Yerel test (opsiyonel)
 
@@ -52,9 +51,8 @@ goreleaser check                         # config doğrulaması
 
 ## Local CI (pre-push hook)
 
-`.githooks/pre-push` runs the same checks as `.github/workflows/ci.yml`
-(gofmt, build, vet, test) before every push, so a broken change never reaches
-GitHub Actions. Enable it once per clone:
+`.githooks/pre-push` is the list of Go checks; CI runs the same file. Enable the
+hooks (pre-push and the Conventional Commits `commit-msg` check) once per clone:
 
 ```bash
 git config core.hooksPath .githooks
