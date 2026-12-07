@@ -1,10 +1,9 @@
 name: ci
 
-# Her push ve PR'da derleme, vet, test ve format kontrolu calistirir.
+# Asil CI yerel: .githooks/pre-push her push'tan once ayni kontrolleri
+# calistirir (bkz. RELEASING.md). Bu is akisi yalnizca elle baslatilir.
 on:
-  push:
-    branches: [master]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

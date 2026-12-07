@@ -49,3 +49,13 @@ goreleaser check                         # config doğrulaması
   ile manager'ı kaynaktan derler — bu beklenen davranıştır.
 - Sürüm `main.version`'a `-ldflags "-X main.version={{.Version}}"` ile gömülür;
   `spoofdpi-tr version` bunu gösterir.
+
+## Local CI (pre-push hook)
+
+`.githooks/pre-push` runs the same checks as `.github/workflows/ci.yml`
+(gofmt, build, vet, test) before every push, so a broken change never reaches
+GitHub Actions. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Local CI: the same checks as .github/workflows/ci.yml, run before every push.
+# Enable once per clone: git config core.hooksPath .githooks
+set -e
+unformatted="$(gofmt -l .)"
+if [ -n "$unformatted" ]; then
+  echo "pre-push: gofmt needed:" >&2
+  echo "$unformatted" >&2
+  exit 1
+fi
+go build ./...
+go vet ./...
+go test ./...
