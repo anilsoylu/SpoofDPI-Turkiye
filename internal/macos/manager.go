@@ -169,7 +169,7 @@ func legacyPFCleanupScript(pfConf string) string {
 	fmt.Fprintf(&b, "if pfctl -f %q; then\n", PFConfPath)
 	fmt.Fprintf(&b, "  rm -f %q\n", AnchorPath)
 	// Eski anchor'daki bellekte yüklü kurallar da boşalsın.
-	fmt.Fprintf(&b, "  pfctl -a %q -F all 2>/dev/null\n", AnchorName)
+	fmt.Fprintf(&b, "  pfctl -a %q -F all 2>/dev/null || true\n", AnchorName)
 	b.WriteString("else\n")
 	fmt.Fprintf(&b, "  echo \"HATA: pfctl -f %s basarisiz — anchor dosyasi (%s) KORUNDU; pf.conf butunlugu icin manuel kontrol gerekli.\" >&2\n", PFConfPath, AnchorPath)
 	b.WriteString("fi\n")
