@@ -2,9 +2,13 @@ package contracts
 
 import (
 	"bytes"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
@@ -246,4 +250,124 @@ func TestMenubarLocalizationKeys(t *testing.T) {
 	if len(unused) > 0 {
 		t.Errorf("keys defined in Localization.swift but never used in other .swift files: %v", unused)
 	}
+}
+
+const turkishLetters = "çğıöşÇĞİÖŞÜ"
+
+// commentOf returns the comment part of line, ignoring comment markers inside
+// quoted strings. A comment starts at open(line, i); quotes lists the string
+// delimiters, and a backslash escapes only inside double quotes.
+func commentOf(line, quotes string, open func(line string, i int) bool) string {
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case open(line, i):
+			return line[i:]
+		case strings.IndexByte(quotes, c) >= 0:
+			for i++; i < len(line) && line[i] != c; i++ {
+				if c == '"' && line[i] == '\\' {
+					i++
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// TestCommentsAreEnglish keeps comments in English. It cannot catch Turkish
+// written without its special letters (for example "gecersiz"). The Go check
+// is exact; the Swift and shell checks are line-based and bounded.
+func TestCommentsAreEnglish(t *testing.T) {
+	root := filepath.Join("..", "..")
+	var found []string
+	flag := func(file string, line int) {
+		found = append(found, filepath.ToSlash(file)+":"+strconv.Itoa(line))
+	}
+	report := func(t *testing.T) {
+		t.Helper()
+		if len(found) > 0 {
+			t.Errorf("%d comments with Turkish letters:\n%s", len(found), strings.Join(found, "\n"))
+		}
+	}
+	scan := func(t *testing.T, files []string, comment func(line string) string) {
+		t.Helper()
+		for _, f := range files {
+			for n, line := range strings.Split(read(t, f), "\n") {
+				if strings.ContainsAny(comment(line), turkishLetters) {
+					flag(f, n+1)
+				}
+			}
+		}
+	}
+	glob := func(t *testing.T, patterns ...string) []string {
+		t.Helper()
+		var files []string
+		for _, p := range patterns {
+			m, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(p)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range m {
+				rel, _ := filepath.Rel(root, f)
+				files = append(files, filepath.ToSlash(rel))
+			}
+		}
+		return files
+	}
+
+	t.Run("go", func(t *testing.T) {
+		fset := token.NewFileSet()
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(root, path)
+			rel = filepath.ToSlash(rel)
+			if d.IsDir() && (d.Name() == ".git" || rel == "menubar/.build") {
+				return filepath.SkipDir
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") {
+				return nil
+			}
+			f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			for _, g := range f.Comments {
+				for _, c := range g.List {
+					if strings.ContainsAny(c.Text, turkishLetters) {
+						flag(rel, fset.Position(c.Pos()).Line)
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		report(t)
+	})
+
+	t.Run("swift", func(t *testing.T) {
+		found = nil
+		scan(t, glob(t, "menubar/Sources/*/*.swift"), func(line string) string {
+			return commentOf(line, `"`, func(l string, i int) bool { return strings.HasPrefix(l[i:], "//") })
+		})
+		report(t)
+	})
+
+	t.Run("shell", func(t *testing.T) {
+		found = nil
+		files := glob(t, "install.sh", "uninstall.sh", "menubar/build-app.sh", ".githooks/*",
+			".goreleaser.yaml", ".github/workflows/*.yml")
+		scan(t, files, func(line string) string {
+			if strings.HasPrefix(line, "#!") {
+				return ""
+			}
+			return commentOf(line, `"'`, func(l string, i int) bool {
+				return l[i] == '#' && (i == 0 || l[i-1] == ' ' || l[i-1] == '\t')
+			})
+		})
+		report(t)
+	})
 }
