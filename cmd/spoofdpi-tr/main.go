@@ -268,11 +268,7 @@ func runStatus() error {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "hata: durum okunamadı: %v\n", err)
 		} else {
-			protection := "kapali"
-			if macos.ProtectionOn(out) {
-				protection = "acik"
-			}
-			fmt.Printf("Koruma : %s\n", protection)
+			fmt.Println(macos.ProtectionLine(macos.ProtectionOn(out)))
 		}
 	} else {
 		fmt.Println("Kurulum: yok (install gerekli)")

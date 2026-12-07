@@ -21,6 +21,22 @@ func CurrentUser() (string, error) {
 	return u.Username, nil
 }
 
+// Status lines the helper prints when each part of the protection is in place.
+const (
+	StatusTpwsRunning  = "tpws: calisiyor"
+	StatusAnchorLoaded = "pf-anchor: dolu"
+	StatusDNSSet       = "dns: dolu"
+)
+
+// ProtectionLine is the verdict line `spoofdpi-tr status` prints; the menu bar
+// app reads it back verbatim.
+func ProtectionLine(on bool) string {
+	if on {
+		return "Koruma : acik"
+	}
+	return "Koruma : kapali"
+}
+
 // IsRunning, helper'a status sorarak tpws daemon'unun yüklü olup olmadığını döndürür.
 // Parolasızdır (sudoers). Hata durumunda false döner.
 func IsRunning() bool {
@@ -28,7 +44,7 @@ func IsRunning() bool {
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(out), "tpws: calisiyor")
+	return strings.Contains(string(out), StatusTpwsRunning)
 }
 
 // ProtectionOn, helper status çıktısına göre korumanın gerçekten açık olup
@@ -36,7 +52,7 @@ func IsRunning() bool {
 // yerinde olmalı; biri eksikse 443 ya bypasssız akar, ya hiç akmaz ya da DNS
 // sahte IP döner. (IsRunning yalnızca tpws'i sorar.)
 func ProtectionOn(statusOut string) bool {
-	for _, want := range []string{"tpws: calisiyor", "pf-anchor: dolu", "dns: dolu"} {
+	for _, want := range []string{StatusTpwsRunning, StatusAnchorLoaded, StatusDNSSet} {
 		if !strings.Contains(statusOut, want) {
 			return false
 		}

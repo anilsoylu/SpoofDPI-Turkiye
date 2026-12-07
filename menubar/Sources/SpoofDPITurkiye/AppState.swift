@@ -83,16 +83,12 @@ final class AppState: ObservableObject {
 
     // MARK: - Servis durumu
 
+    private static let protectionOnLine = "Koruma : acik"
+
     private func isServiceRunning() -> Bool {
-        // Koruma ancak tpws çalışıyor, PF anchor yüklü VE split-DNS dosyaları
-        // yerindeyken gerçekten açıktır; biri eksikse 443 ya bypasssız akar, ya
-        // hiç akmaz ya da DNS sahte IP döner. Eski kod
-        // gevşek kelime eşleşmesi yapıyor, bulamazsa launchctl'de etiketi görünce
-        // "açık" diyordu — bu yüzden kapalıyken açık görünüyordu.
+        // The CLI decides; the app only reads its verdict line.
         guard cliInstalled else { return false }
-        let out = CLI.status().out.lowercased()
-        return out.contains("tpws: calisiyor") && out.contains("pf-anchor: dolu")
-            && out.contains("dns: dolu")
+        return CLI.status().out.contains(Self.protectionOnLine)
     }
 
     // MARK: - Aksiyonlar

@@ -451,7 +451,7 @@ case "$cmd" in
       listening=1
     fi
     if launchctl print "system/${DAEMON_ID}" >/dev/null 2>&1 && [ "$listening" -eq 1 ]; then
-      echo "tpws: calisiyor"
+      echo %[15]q
     else
       echo "tpws: durdu"
     fi
@@ -463,7 +463,7 @@ case "$cmd" in
     if grep -q "Status: Enabled" <<<"$pf_info" \
        && grep -q rdr <<<"$anchor_nat" \
        && grep -qF %[10]q <<<"$main_nat"; then
-      echo "pf-anchor: dolu"
+      echo %[16]q
     else
       echo "pf-anchor: bos"
     fi
@@ -474,7 +474,7 @@ case "$cmd" in
     fi
     # DNS half: a resolver file exists for at least one listed domain.
     if has_listed_resolver; then
-      echo "dns: dolu"
+      echo %[17]q
     else
       echo "dns: bos"
     fi
@@ -485,7 +485,8 @@ case "$cmd" in
     ;;
 esac
 `, PFAnchor, PFConfPath, LaunchDaemonPath, LaunchDaemonID, tpwsBin, hostlist, excludes,
-		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath, WatchPidPath)
+		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath, WatchPidPath,
+		StatusTpwsRunning, StatusAnchorLoaded, StatusDNSSet)
 }
 
 // SudoersRule, helper'ın parolasız çağrılmasını sağlayan sudoers satırını üretir.

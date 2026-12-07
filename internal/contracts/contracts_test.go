@@ -176,6 +176,17 @@ func TestMenubarDiscordProfileMatchesBlocklist(t *testing.T) {
 	t.Fatal(`internal/blocklist: no category titled "Discord"`)
 }
 
+func TestMenubarReadsCLIProtectionLine(t *testing.T) {
+	src := read(t, swiftDir+"/AppState.swift")
+	m := regexp.MustCompile(`protectionOnLine\s*=\s*"([^"]*)"`).FindStringSubmatch(src)
+	if m == nil {
+		t.Fatal("AppState.swift: protectionOnLine not found")
+	}
+	if want := macos.ProtectionLine(true); m[1] != want {
+		t.Errorf("AppState.swift protectionOnLine = %q, macos.ProtectionLine(true) = %q", m[1], want)
+	}
+}
+
 func TestMenubarLocalizationKeys(t *testing.T) {
 	files := swiftFiles(t)
 	loc, ok := files["Localization.swift"]
