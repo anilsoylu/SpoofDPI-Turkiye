@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	// Point HOME at a temp dir so the real user config is never touched.
@@ -197,5 +201,26 @@ func TestWantedRoundTrip(t *testing.T) {
 		if got.Wanted == nil || *got.Wanted != v {
 			t.Errorf("want wanted=%v, got %v", v, got.Wanted)
 		}
+	}
+}
+
+func TestSaveWritesEmptyDomainsNotNull(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	c := Default()
+	c.Domains = nil
+	if err := c.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	p, err := Path()
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if strings.Contains(string(raw), `"domains": null`) || !strings.Contains(string(raw), `"domains": []`) {
+		t.Errorf(`want "domains": [] in saved file, got:\n%s`, raw)
 	}
 }

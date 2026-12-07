@@ -186,6 +186,10 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
+	// A nil slice would marshal as null, which the menu bar app cannot decode.
+	if c.Domains == nil {
+		c.Domains = []string{}
+	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err

@@ -9,7 +9,7 @@ import AppKit
 // required field here: it would break decoding of existing config files.
 private struct ConfigJSON: Codable {
     var port: Int
-    var domains: [String]
+    var domains: [String]?   // older CLI versions wrote null when the list was empty
     var mode: String?   // "app" or "always"; any value other than "always" means app
     var wanted: Bool?   // protection intent (written by CLI on/off); nil = never saved
 }
@@ -51,7 +51,7 @@ final class AppState: ObservableObject {
 
         if let cfg = Self.readConfig() {
             port = cfg.port
-            domains = cfg.domains
+            domains = cfg.domains ?? []
             mode = Self.runMode(cfg)
         } else {
             port = 988
