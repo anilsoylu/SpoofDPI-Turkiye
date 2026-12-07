@@ -550,6 +550,12 @@ func TestUninstallRemovesBootPlist(t *testing.T) {
 	if !strings.Contains(u, "unwatch") {
 		t.Error("UninstallScript bekçiyi durdurmalı")
 	}
+	if !strings.Contains(u, "rm -f /var/log/spoofdpi-tr-*.log") {
+		t.Error("UninstallScript günlükleri silmeli")
+	}
+	if !strings.Contains(u, "rm -f \""+WatchPidPath+"\"") {
+		t.Error("UninstallScript bekçi pidfile'ını silmeli")
+	}
 }
 
 // startDummy, kısa ömürlü bir süreç başlatır; Wait ile hasat edilir (zombi ps'te

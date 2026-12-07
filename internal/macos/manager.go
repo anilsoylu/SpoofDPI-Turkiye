@@ -164,6 +164,9 @@ func UninstallScript(pfConf string) string {
 	for _, p := range []string{LaunchDaemonPath, BootDaemonPath, HelperPath, SudoersPath} {
 		fmt.Fprintf(&b, "rm -f %q\n", p)
 	}
+	// Launchd günlükleri (/var/log) ve bekçi pidfile'ı.
+	b.WriteString("rm -f /var/log/spoofdpi-tr-*.log\n")
+	fmt.Fprintf(&b, "rm -f %q\n", WatchPidPath)
 	return b.String()
 }
 
