@@ -46,6 +46,9 @@ struct MenuBarPanel: View {
             }
         }
         .frame(width: 332)
+        // Report the full ideal height so the hosting popover sizes to the
+        // content (NSHostingController.sizingOptions = .preferredContentSize).
+        .fixedSize(horizontal: false, vertical: true)
         // Pencere her açıldığında durumu tazele: servis app dışında
         // değişmiş olabilir (terminal, reboot) — stale yeşil tik önlenir.
         // refresh() ~60ms, açılışta hissedilmez.
@@ -111,7 +114,6 @@ struct MenuBarPanel: View {
                 feedbackRow
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: state.lastMessage)
     }
 
     private var protectionCard: some View {
@@ -179,7 +181,6 @@ struct MenuBarPanel: View {
                 .lineLimit(2)
         }
         .padding(.horizontal, 2)
-        .transition(.opacity)
     }
 
     // MARK: - Kurulu değil — net uyarı kartı
@@ -233,7 +234,7 @@ struct MenuBarPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             // Açılır-kapanır başlık satırı — tüm satır tıklanabilir.
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { domainsExpanded.toggle() }
+                domainsExpanded.toggle()
             } label: {
                 HStack {
                     Text(state.t("section.domains"))

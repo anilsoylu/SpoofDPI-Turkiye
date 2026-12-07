@@ -23,17 +23,18 @@ import (
 //
 // Komutlar:
 //
-//	start <tpwsPort>               : anchor + plist dosyalarını GÜNCEL portla yaz,
-//	                                 pf'yi yükle+aktif et, anchor kurallarını
-//	                                 yükle, tpws daemon'u (yeniden) başlat ve
-//	                                 portu gerçekten dinleyene kadar doğrula.
+//	start <tpwsPort>               : plist'i GÜNCEL portla yaz, pf'yi yükle+aktif et,
+//	                                 kuralları com.apple/spoofdpi-tr anchor'ına yükle,
+//	                                 split-DNS resolver dosyalarını yaz, tpws daemon'u
+//	                                 (yeniden) başlat ve portu gerçekten dinleyene
+//	                                 kadar doğrula.
 //	                                 Domainler tpws tarafından --hostlist
 //	                                 dosyasından okunur; daemon taze başladığında
 //	                                 güncel hostlist'i yeniden okur.
-//	stop                           : tpws daemon'u durdur, anchor kurallarını boşalt,
-//	                                 plist + anchor dosyalarını sil/boşalt ki açılışta
-//	                                 koruma kendiliğinden geri gelmesin.
-//	status                         : tpws çalışıyor mu + anchor dolu mu.
+//	stop                           : tpws daemon'u durdur, anchor'ı boşalt, resolver
+//	                                 dosyalarını ve plist'i sil ki açılışta koruma
+//	                                 kendiliğinden geri gelmesin.
+//	status                         : tpws çalışıyor mu + anchor dolu mu + dns dolu mu.
 func HelperScript(tpwsBin, hostlist, excludes string) string {
 	// %[n]$s ile alan adlarını sabitlere bağlıyoruz; bash içindeki $1/$2 gibi
 	// değişkenler Go format dizisinde %% kaçışıyla korunur.
@@ -42,22 +43,99 @@ func HelperScript(tpwsBin, hostlist, excludes string) string {
 # Tüm ayrıcalıklı PF/launchctl işlemleri burada yapılır.
 set -euo pipefail
 
-ANCHOR_NAME=%[1]q
-ANCHOR_PATH=%[2]q
-PF_CONF=%[3]q
-PLIST=%[4]q
-DAEMON_ID=%[5]q
-TPWS_BIN=%[6]q
-HOSTLIST=%[7]q
-EXCLUDES=%[8]q
+PF_ANCHOR=%[1]q
+PF_CONF=%[2]q
+PLIST=%[3]q
+DAEMON_ID=%[4]q
+TPWS_BIN=%[5]q
+HOSTLIST=%[6]q
+EXCLUDES=%[7]q
+RESOLVER_DIR=%[8]q
+RESOLVER_MARKER=%[9]q
 
-write_anchor() {
+# load_anchor, kuralları Apple'ın com.apple alt anchor'ına stdin'den yükler
+# (kalıcı kural dosyası yok; açılışta kendiliğinden gelmez). Tek negatif tablo:
+# "from { !a !b }" listesi pfctl'de OR'lu kurallara açılır ve dışlama işlemez.
+# Hedef (to) özel/LAN bloklarında değilse 443 yönlendirilir. "user { >root }"
+# tpws'in kendi çıkışının tekrar yönlendirilmesini (döngü) önler.
+load_anchor() {
   local port="$1"
-  cat > "$ANCHOR_PATH" <<EOF
-rdr on lo0 inet proto tcp from { !127.0.0.0/8 !192.168.0.0/16 !10.0.0.0/8 !172.16.0.0/12 } to any port { 443 } -> 127.0.0.1 port ${port}
-pass out route-to (lo0 127.0.0.1) inet proto tcp from { !127.0.0.0/8 !192.168.0.0/16 !10.0.0.0/8 !172.16.0.0/12 } to any port { 443 } user { >root }
+  pfctl -a "$PF_ANCHOR" -f - 2>/dev/null <<EOF
+table <spoofdpi-tr-skip> const { 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 }
+rdr on lo0 inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 -> 127.0.0.1 port ${port}
+pass out route-to (lo0 127.0.0.1) inet proto tcp from any to ! <spoofdpi-tr-skip> port 443 user { >root }
 EOF
-  chmod 644 "$ANCHOR_PATH"
+}
+
+# valid_domain, $1'i küçük harfe çevirip YALNIZCA geçerli bir DNS adıysa
+# (en az iki etiket; slash, nokta-dizisi, baştaki/sondaki tire yok; etiket en
+# fazla 63, tüm ad en fazla 253 karakter) yazdırır.
+# HOSTLIST kullanıcı tarafından yazılabilir (güvenilmez); sonuç dosya adı olur.
+valid_domain() {
+  local d re
+  re='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+  d="$(printf '%%s' "$1" | tr 'A-Z' 'a-z')"
+  [ "${#d}" -le 253 ] || return 1
+  [[ "$d" =~ $re ]] || return 1
+  printf '%%s' "$d"
+}
+
+# is_managed, dosya bizim marker'ımızla başlıyorsa (symlink değil) doğrudur.
+is_managed() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(head -n 1 "$1" 2>/dev/null)" = "$RESOLVER_MARKER" ]
+}
+
+flush_dns() {
+  dscacheutil -flushcache 2>/dev/null || true
+  killall -HUP mDNSResponder 2>/dev/null || true
+}
+
+# remove_resolvers, marker'lı resolver dosyalarından $1 (boşlukla çevrili
+# " a.com b.com " listesi) içinde OLMAYANLARI siler. Kullanıcının dosyalarına dokunmaz.
+remove_resolvers() {
+  local keep="$1" f name
+  for f in "$RESOLVER_DIR"/*; do
+    is_managed "$f" || continue
+    name="${f##*/}"
+    case "$keep" in
+      *" ${name} "*) ;;
+      *) rm -f "$f" ;;
+    esac
+  done
+}
+
+# sync_resolvers, hostlist'teki her domain için /etc/resolver/<domain> yazar
+# (macOS yerel split DNS: yalnızca bu domainler 1.1.1.1'e sorulur; ISP DNS'in
+# sahte IP'si atlanır), listeden çıkanları siler.
+sync_resolvers() {
+  local keep=" " line d f
+  mkdir -p "$RESOLVER_DIR"
+  if [ -r "$HOSTLIST" ]; then
+    while read -r line || [ -n "$line" ]; do
+      d="$(valid_domain "$line")" || continue
+      f="$RESOLVER_DIR/$d"
+      if [ -e "$f" ] || [ -L "$f" ]; then
+        is_managed "$f" || continue
+      fi
+      printf '%%s\nnameserver 1.1.1.1\nnameserver 1.0.0.1\n' "$RESOLVER_MARKER" > "$f"
+      chmod 644 "$f"
+      keep="${keep}${d} "
+    done < "$HOSTLIST"
+  fi
+  remove_resolvers "$keep"
+  flush_dns
+}
+
+# has_listed_resolver, hostlist'teki en az bir geçerli domain için
+# $RESOLVER_DIR/<domain> düz dosyası varsa (bizim ya da kullanıcının) doğrudur.
+has_listed_resolver() {
+  local line d
+  [ -r "$HOSTLIST" ] || return 1
+  while read -r line || [ -n "$line" ]; do
+    d="$(valid_domain "$line")" || continue
+    [ -f "$RESOLVER_DIR/$d" ] && return 0
+  done < "$HOSTLIST"
+  return 1
 }
 
 # write_plist, LaunchDaemon plist'ini GÜNCEL portla yeniden üretir (BUG1 fix).
@@ -201,32 +279,47 @@ case "$cmd" in
     if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
       echo "port 1-65535 araliginda olmali: $port" >&2; exit 2
     fi
-    write_anchor "$port"
+    # Sıra önemli: 443 yönlendirmesi EN SON yüklenir. Daemon dinlemeden
+    # yönlendirme açık kalırsa tüm HTTPS kırılır; set -e ile önceki adımlardaki
+    # bir hata yönlendirmeyi hiç yüklemeden çıkar. Çalışan servis yeniden
+    # başlatılırken (add/remove/port) eski yönlendirme de önce kaldırılır ki
+    # tpws kapalıyken trafik ölü porta gitmesin.
+    pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
     write_plist "$port"
-    # pfctl -f her çağrıda "Use of -f option..." bilgi satırını stderr'e basar;
-    # bu gürültü CLI çıktısına ve menubar geri bildirimine sızardı. Hata
-    # durumunda set -e zaten abort eder; sonraki verify_listen + status
-    # kontrolleri gerçek arızayı yakalar.
-    pfctl -f "$PF_CONF" 2>/dev/null
-    pfctl -e 2>/dev/null || true
-    pfctl -a "$ANCHOR_NAME" -f "$ANCHOR_PATH" 2>/dev/null
+    sync_resolvers
     daemon_start "$port"
     if ! verify_listen "$port"; then
       echo "HATA: tpws ${port} portunu dinlemiyor (daemon baslatilamadi)." >&2
       echo "Teshis: launchctl print system/${DAEMON_ID} ve /tmp/spoofdpi-tr-tpws.err.log" >&2
       exit 1
     fi
+    # pfctl -f her çağrıda "Use of -f option..." bilgi satırını stderr'e basar;
+    # bu gürültü CLI çıktısına ve menubar geri bildirimine sızardı. Hata
+    # durumunda set -e zaten abort eder; sonraki verify_listen + status
+    # kontrolleri gerçek arızayı yakalar.
+    pfctl -f "$PF_CONF" 2>/dev/null
+    pfctl -e 2>/dev/null || true
+    load_anchor "$port"
+    main_nat="$(pfctl -s nat 2>/dev/null || true)"
+    if ! grep -qF %[10]q <<<"$main_nat"; then
+      echo "HATA: /etc/pf.conf com.apple/* anchor'ina referans vermiyor; yonlendirme etkin degil." >&2
+      pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
+      daemon_stop
+      remove_resolvers " "
+      flush_dns
+      rm -f "$PLIST"
+      exit 1
+    fi
     echo "spoofdpi-tr basladi (port ${port})"
     ;;
   stop)
     daemon_stop
-    pfctl -a "$ANCHOR_NAME" -F all 2>/dev/null || true
+    pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
+    remove_resolvers " "
+    flush_dns
     # launchd bootstraps every plist in /Library/LaunchDaemons at boot, so leaving
     # the file behind turns protection back on by itself. start rewrites it.
     rm -f "$PLIST"
-    # /etc/pf.conf keeps its "load anchor" line, which would reload these rules at
-    # boot with no tpws behind them. Empty loads clean; a missing file breaks pfctl.
-    : > "$ANCHOR_PATH"
     echo "spoofdpi-tr durdu"
     ;;
   status)
@@ -241,12 +334,23 @@ case "$cmd" in
     else
       echo "tpws: durdu"
     fi
-    # Loaded rules mean nothing while pf itself is disabled.
-    if pfctl -s info 2>/dev/null | grep -q "Status: Enabled" \
-       && pfctl -a "$ANCHOR_NAME" -s nat 2>/dev/null | grep -q rdr; then
+    # Loaded rules mean nothing while pf is disabled or the main ruleset does
+    # not reference com.apple/* (a macOS update can reset /etc/pf.conf).
+    pf_info="$(pfctl -s info 2>/dev/null || true)"
+    anchor_nat="$(pfctl -a "$PF_ANCHOR" -s nat 2>/dev/null || true)"
+    main_nat="$(pfctl -s nat 2>/dev/null || true)"
+    if grep -q "Status: Enabled" <<<"$pf_info" \
+       && grep -q rdr <<<"$anchor_nat" \
+       && grep -qF %[10]q <<<"$main_nat"; then
       echo "pf-anchor: dolu"
     else
       echo "pf-anchor: bos"
+    fi
+    # DNS half: a resolver file exists for at least one listed domain.
+    if has_listed_resolver; then
+      echo "dns: dolu"
+    else
+      echo "dns: bos"
     fi
     ;;
   *)
@@ -254,7 +358,8 @@ case "$cmd" in
     exit 2
     ;;
 esac
-`, AnchorName, AnchorPath, PFConfPath, LaunchDaemonPath, LaunchDaemonID, tpwsBin, hostlist, excludes)
+`, PFAnchor, PFConfPath, LaunchDaemonPath, LaunchDaemonID, tpwsBin, hostlist, excludes,
+		ResolverDir, ResolverMarker, AppleRdrAnchorRef)
 }
 
 // Plist üretimi TEK KAYNAK olarak helper'ın write_plist fonksiyonundadır (#2);

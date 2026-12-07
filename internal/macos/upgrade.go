@@ -34,19 +34,21 @@ func HelperStale() (bool, error) {
 
 // refreshHelperScript, helper dosyasını güncel şablonla yenileyen kök betiği
 // üretir. SAFtır (yalnızca metin üretir); yürütme RefreshHelper'dadır.
-// Yollar/ID'ler değişmediğinden yalnızca helper dosyası yenilenir
-// (sudoers/pf.conf/plist'e dokunulmaz).
-func refreshHelperScript() string {
+// Yollar/ID'ler değişmediğinden helper dosyası yenilenir; ek olarak eski
+// sürümden kalan pf.conf yaması varsa aynı diyalogda temizlenir
+// (sudoers/plist'e dokunulmaz).
+func refreshHelperScript(pfConf string) string {
 	var b strings.Builder
 	writeHeredoc(&b, HelperPath, ExpectedHelper())
 	fmt.Fprintf(&b, "chown root:wheel %q\n", HelperPath)
 	fmt.Fprintf(&b, "chmod 755 %q\n", HelperPath)
+	b.WriteString(legacyPFCleanupScript(pfConf))
 	return b.String()
 }
 
 // RefreshHelper, eski helper'ı güncel şablonla değiştirir. TEK yönetici
 // diyaloğu ister (helper root:sahipli). YAN ETKİLİDİR — yalnızca
 // upgrade-helper komutundan çağrılır.
-func RefreshHelper() error {
-	return RunAdmin(refreshHelperScript(), "SpoofDPI helper güncelleme izni (tek seferlik)")
+func RefreshHelper(pfConf string) error {
+	return RunAdmin(refreshHelperScript(pfConf), "SpoofDPI helper güncelleme izni (tek seferlik)")
 }
