@@ -21,11 +21,7 @@ var DesyncExcludes = []string{
 // ExcludePath, tpws'in okuyacağı exclude dosyasının tam yolunu döndürür:
 // ~/.spoofdpi-tr/excludes.txt (mutlak; root tarafından okunabilir).
 func ExcludePath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(".spoofdpi-tr", "excludes.txt")
-	}
-	return filepath.Join(home, ".spoofdpi-tr", "excludes.txt")
+	return dataPath("excludes.txt")
 }
 
 // WriteExcludes, DesyncExcludes listesini ExcludePath()'e yazar (her satır

@@ -12,14 +12,19 @@ import (
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/config"
 )
 
+// dataPath returns a path under config.Dir (~/.spoofdpi-tr), falling back to a
+// relative .spoofdpi-tr when the home directory cannot be resolved.
+func dataPath(parts ...string) string {
+	dir, err := config.Dir()
+	if err != nil {
+		dir = ".spoofdpi-tr"
+	}
+	return filepath.Join(append([]string{dir}, parts...)...)
+}
+
 // BinPath, tpws binary'sinin tam yolunu döndürür: ~/.spoofdpi-tr/bin/tpws
 func BinPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		// Home çözümlenemezse göreli olmayan en makul yedek; pratikte oluşmaz.
-		return filepath.Join(".spoofdpi-tr", "bin", "tpws")
-	}
-	return filepath.Join(home, ".spoofdpi-tr", "bin", "tpws")
+	return dataPath("bin", "tpws")
 }
 
 // IsInstalled, tpws binary'sinin mevcut olup olmadığını döndürür.
@@ -34,12 +39,7 @@ func IsInstalled() bool {
 // HostlistPath, tpws'in okuyacağı hostlist dosyasının tam yolunu döndürür:
 // ~/.spoofdpi-tr/hostlist.txt (mutlak; root tarafından okunabilir).
 func HostlistPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		// Home çözümlenemezse göreli olmayan en makul yedek; pratikte oluşmaz.
-		return filepath.Join(".spoofdpi-tr", "hostlist.txt")
-	}
-	return filepath.Join(home, ".spoofdpi-tr", "hostlist.txt")
+	return dataPath("hostlist.txt")
 }
 
 // WriteHostlist, verilen domainleri (NormalizeDomains uygulanmış, her satır bir
