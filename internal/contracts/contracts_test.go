@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"text/template"
 
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/blocklist"
+	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/config"
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/engine"
 	"github.com/anilsoylu/SpoofDPI-Turkiye/internal/macos"
 )
@@ -370,4 +372,119 @@ func TestCommentsAreEnglish(t *testing.T) {
 		})
 		report(t)
 	})
+}
+
+// TestMenubarCLICallsExist checks that every verb and flag the Swift app passes
+// to the CLI is handled by cmd/spoofdpi-tr/main.go (package main, so read as text).
+func TestMenubarCLICallsExist(t *testing.T) {
+	mainGo := read(t, "cmd/spoofdpi-tr/main.go")
+
+	verbs := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\tcase ([^:\n]+):`).FindAllStringSubmatch(mainGo, -1) {
+		for _, s := range regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+			verbs[s[1]] = true
+		}
+	}
+	flags := map[string]bool{}
+	for _, m := range regexp.MustCompile(`hasFlag\(([^)]*)\)`).FindAllStringSubmatch(mainGo, -1) {
+		for _, s := range regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+			flags[s[1]] = true
+		}
+	}
+
+	// Every array literal on a line that calls run(...), so both branches of
+	// run(keepIntent ? ["off", "--keep-intent"] : ["off"]) are checked.
+	var arrays [][]string
+	for _, line := range regexp.MustCompile(`(?m)^.*\brun\(.*$`).FindAllString(read(t, swiftDir+"/CLI.swift"), -1) {
+		arrays = append(arrays, regexp.MustCompile(`\[([^\]]*)\]`).FindAllStringSubmatch(line, -1)...)
+	}
+	calls := 0
+	for _, m := range arrays {
+		var lits []string
+		for _, s := range regexp.MustCompile(`"([^"\\]*)"`).FindAllStringSubmatch(m[1], -1) {
+			lits = append(lits, s[1])
+		}
+		if len(lits) == 0 {
+			continue
+		}
+		calls++
+		if !verbs[lits[0]] {
+			t.Errorf("Swift passes verb %q, but main.go has no case for it", lits[0])
+		}
+		for _, l := range lits[1:] {
+			if strings.HasPrefix(l, "-") && !flags[l] {
+				t.Errorf("Swift passes flag %q to %q, but main.go never checks it with hasFlag", l, lits[0])
+			}
+		}
+	}
+	if calls == 0 {
+		t.Fatal("found no run([...]) calls in CLI.swift: pattern out of date")
+	}
+}
+
+// swiftConfigField is one property of the Swift ConfigJSON struct.
+type swiftConfigField struct {
+	typ      string
+	optional bool
+}
+
+func TestMenubarConfigMatchesGoConfig(t *testing.T) {
+	swift := read(t, swiftDir+"/AppState.swift")
+	body := regexp.MustCompile(`(?s)struct ConfigJSON[^{]*\{(.*?)\n\}`).FindStringSubmatch(swift)
+	if body == nil {
+		t.Fatal("struct ConfigJSON not found in AppState.swift")
+	}
+	fields := map[string]swiftConfigField{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*var (\w+):\s*([\w\[\]]+)(\?)?`).FindAllStringSubmatch(body[1], -1) {
+		fields[m[1]] = swiftConfigField{typ: m[2], optional: m[3] == "?"}
+	}
+	if len(fields) == 0 {
+		t.Fatal("no fields parsed from ConfigJSON")
+	}
+
+	goFields := map[string]reflect.StructField{}
+	omit := map[string]bool{}
+	rt := reflect.TypeOf(config.Config{})
+	for i := 0; i < rt.NumField(); i++ {
+		f := rt.Field(i)
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		goFields[name] = f
+		omit[name] = strings.Contains(opts, "omitempty")
+	}
+
+	for name, sf := range fields {
+		gf, ok := goFields[name]
+		if !ok {
+			t.Errorf("Swift ConfigJSON field %q has no matching json tag in config.Config", name)
+			continue
+		}
+		switch gf.Type.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Map:
+			if !sf.optional {
+				t.Errorf("Swift field %q must be optional: Go %s can be null in config.json", name, gf.Type)
+			}
+		default:
+			if omit[name] && !sf.optional {
+				t.Errorf("Swift field %q must be optional: Go tag has omitempty, so the key can be absent", name)
+			}
+		}
+	}
+}
+
+func TestMenubarDefaultPortMatchesGo(t *testing.T) {
+	swift := read(t, swiftDir+"/AppState.swift")
+	want := config.Default().Port
+	for _, re := range []string{
+		`@Published var port: Int = (\d+)`,
+		`(?m)^\s*port = (\d+)\s*$`,
+	} {
+		m := regexp.MustCompile(re).FindStringSubmatch(swift)
+		if m == nil {
+			t.Errorf("pattern %q not found in AppState.swift", re)
+			continue
+		}
+		if got, _ := strconv.Atoi(m[1]); got != want {
+			t.Errorf("AppState.swift default port %d (from %q) != config.Default().Port %d", got, re, want)
+		}
+	}
 }
