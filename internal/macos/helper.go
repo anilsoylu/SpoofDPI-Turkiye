@@ -281,7 +281,10 @@ case "$cmd" in
     fi
     # Sıra önemli: 443 yönlendirmesi EN SON yüklenir. Daemon dinlemeden
     # yönlendirme açık kalırsa tüm HTTPS kırılır; set -e ile önceki adımlardaki
-    # bir hata yönlendirmeyi hiç yüklemeden çıkar.
+    # bir hata yönlendirmeyi hiç yüklemeden çıkar. Çalışan servis yeniden
+    # başlatılırken (add/remove/port) eski yönlendirme de önce kaldırılır ki
+    # tpws kapalıyken trafik ölü porta gitmesin.
+    pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
     write_plist "$port"
     sync_resolvers
     daemon_start "$port"
@@ -301,6 +304,10 @@ case "$cmd" in
     if ! grep -qF %[10]q <<<"$main_nat"; then
       echo "HATA: /etc/pf.conf com.apple/* anchor'ina referans vermiyor; yonlendirme etkin degil." >&2
       pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
+      daemon_stop
+      remove_resolvers " "
+      flush_dns
+      rm -f "$PLIST"
       exit 1
     fi
     echo "spoofdpi-tr basladi (port ${port})"

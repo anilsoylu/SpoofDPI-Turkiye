@@ -189,15 +189,18 @@ func TestHelperStartOrder(t *testing.T) {
 	}
 	start := s[from:to]
 	prev := -1
-	for _, step := range []string{`write_plist "$port"`, "sync_resolvers", `daemon_start "$port"`, `verify_listen "$port"`, `pfctl -f "$PF_CONF"`, "pfctl -e", `load_anchor "$port"`, "pfctl -s nat"} {
+	for _, step := range []string{`pfctl -a "$PF_ANCHOR" -F all`, `write_plist "$port"`, "sync_resolvers", `daemon_start "$port"`, `verify_listen "$port"`, `pfctl -f "$PF_CONF"`, "pfctl -e", `load_anchor "$port"`, "pfctl -s nat"} {
 		i := strings.Index(start, step)
 		if i < 0 || i < prev {
 			t.Fatalf("start sırası bozuk: %q (idx %d, önceki %d)", step, i, prev)
 		}
 		prev = i
 	}
-	if !strings.Contains(start[prev:], `pfctl -a "$PF_ANCHOR" -F all`) || !strings.Contains(start[prev:], "exit 1") {
-		t.Error("com.apple referansı yoksa anchor boşaltılıp exit 1 olmalı")
+	tail := start[prev:]
+	for _, want := range []string{`pfctl -a "$PF_ANCHOR" -F all`, "daemon_stop", `remove_resolvers " "`, `rm -f "$PLIST"`, "exit 1"} {
+		if !strings.Contains(tail, want) {
+			t.Errorf("com.apple referansı yoksa start geri almalı: %q eksik", want)
+		}
 	}
 }
 
