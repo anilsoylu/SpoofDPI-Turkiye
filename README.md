@@ -1,215 +1,163 @@
 [Türkçe](#türkçe) | [English](#english)
 
----
-
 ## Türkçe
 
-### SpoofDPI Türkiye
+SpoofDPI Türkiye, macOS'ta DPI (Derin Paket İnceleme) engellerini seçtiğiniz alan adları için aşan bir komut satırı aracı ve menü çubuğu uygulamasıdır. Tarayıcıda olduğu gibi masaüstü uygulamalarında da çalışır, Discord masaüstü dahil. Listede olmayan trafiğe dokunmaz.
 
-Türkiye'de DPI (Derin Paket İnceleme) engellerini aşmak için macOS'a özel, tek komutla kurulabilen bir yönetici CLI.
+Yalnızca macOS (Apple Silicon ve Intel).
 
-#### Ne yapar?
-
-macOS'ta DPI tabanlı engelleri aşar. Yalnızca tarayıcıda değil, **masaüstü uygulamalarında da (Discord masaüstü dahil)** çalışır. Bunu macOS PF (Packet Filter) ile **transparan yönlendirme** sayesinde yapar: 443 (HTTPS) trafiği çekirdek seviyesinde yerel motora yönlendirilir, böylece sistem proxy'sini dinlemeyen uygulamalar bile kapsanır.
-
-Yalnızca seçtiğiniz domainler etkilenir (örn. Discord); geri kalan tüm trafik dokunulmadan, doğrudan akar.
-
-#### Nasıl çalışır?
-
-- **Motor: tpws** — açık kaynak ([bol-van/zapret](https://github.com/bol-van/zapret)) bir DPI-bypass motoru. Kurulum sırasında **kaynaktan derlenir** (`git clone --depth 1 zapret` → `make mac`) ve `~/.spoofdpi-tr/bin/tpws` altına yerleştirilir. İndirilmiş hazır binary kullanılmaz.
-- **macOS PF transparan redirect** — PF, 443 trafiğini tpws'in dinlediği porta (varsayılan **988**) yönlendirir. TLS şifresi çözülmez; TLS `ClientHello` bölme noktalarından parçalanır ve out-of-band bayt ile gönderilir (`--split-pos=2 --oob=tls`) — böylece DPI, SNI'yi yeniden birleştirip göremez. Kurallar Apple'ın kendi anchor'ının altına (`com.apple/spoofdpi-tr`) yüklenir; `/etc/pf.conf` artık yamalanmaz.
-- **Split DNS** — hostlist'teki her domain için `/etc/resolver/<domain>` dosyası yazılır (macOS yerel split DNS); yalnızca bu domainler 1.1.1.1 / 1.0.0.1'e sorulur, böylece ISP/router DNS'in verdiği sahte IP atlanır. Dosyalar `# managed by spoofdpi-tr` işaretiyle başlar; işaretsiz (sizin) dosyalara dokunulmaz.
-- **Güncelleme sonrası** — eski sürümden güncelliyorsanız bir kez `spoofdpi-tr upgrade-helper` çalıştırın (eski `pf.conf` yamasını da temizler).
-- **Seçici** — yalnızca hostlist'teki domainler desync edilir; gerisi pass-through (etkilenmez).
-- **Tek seferlik admin** — kurulumda bir kez yönetici onayı (parolasız helper + sudoers) verilir; sonrasında `on` / `off` parolasız çalışır.
-- **Port çakışmaz** — varsayılan port 988, Expo ve benzeri geliştirici araçlarıyla çakışmaz; istediğiniz portu seçebilirsiniz.
-
-#### Kurulum (macOS)
-
-Terminale yapıştırın:
+### Kurulum
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/anilsoylu/SpoofDPI-Turkiye/master/install.sh | bash
 ```
 
-Kurulum betiği şunları yapar:
-1. Yönetici (manager) binary'sini indirir (release varsa) ya da kaynaktan derler (Go gerektirir — yoksa `brew install go` uyarısı verir).
-2. **tpws motorunu kaynaktan derler** (Xcode Command Line Tools / `cc` gerektirir — yoksa `xcode-select --install` uyarısı verir).
-3. İnteraktif kurulumu başlatır: port ve hangi servislerin (Discord vb.) bypass edileceğini sorar, tek seferlik yönetici onayı alır.
-
-#### Kullanım
+Betik `spoofdpi-tr` komutunu kurar (release varsa indirir, yoksa Go ile derler) ve tpws motorunu kaynaktan derler; bunun için Xcode Command Line Tools gerekir (`xcode-select --install`). Ardından kurulumu tamamlayın:
 
 ```bash
-spoofdpi-tr on               # bypass'ı başlat (parolasız)
-spoofdpi-tr off              # durdur — 443 trafiği doğrudan akar (parolasız)
-spoofdpi-tr status           # servis ve yapılandırma durumunu gör
-spoofdpi-tr add discord.com  # bypass listesine domain ekle
-spoofdpi-tr remove discord.com # listeden domain çıkar
-spoofdpi-tr set a.com b.com  # listeyi verilen domainlerle tamamen değiştir
-spoofdpi-tr list             # bypass edilen domainleri listele
-spoofdpi-tr port 9090        # tpws redirect portunu değiştir (1-65535)
-spoofdpi-tr update-engine   # tpws motorunu son zapret sürümünden yeniden derle
-spoofdpi-tr upgrade-helper  # kurulu helper'ı güncelle (tek seferlik admin)
-spoofdpi-tr uninstall        # tamamen kaldır
+spoofdpi-tr install
 ```
 
-##### Çalışma modu
+Port ve bypass edilecek servisleri sorar, bir kez yönetici parolası ister. Bundan sonra açıp kapatmak parola istemez.
 
-- **app** (varsayılan): koruma yalnızca menü çubuğu uygulaması açıkken ve anahtarı açıkken çalışır. Uygulamadan çıkınca (oturum kapatma/kapanış dahil) kapanır; anahtar açıksa uygulama bir sonraki açılışta korumayı geri açar. Anahtarı kendiniz kapatırsanız uygulamayı yeniden açsanız da kapalı kalır. Açılışta koruma başlamaz; her açılışta bir temizlik işi çalışıp çökme/elektrik kesintisinden kalanı kapatır. Uygulama çökerse ya da zorla kapatılırsa küçük bir bekçi süreç de korumayı kapatır.
-- **always**: uygulamasız 24/7. `on` ayrıca açılışta başlatmayı etkinleştirir, `off` devre dışı bırakır; uygulama yalnızca uzaktan kumandadır.
+Eski bir sürümden güncellediyseniz bir kez `spoofdpi-tr upgrade-helper` çalıştırın.
+
+### Kullanım
 
 ```bash
-spoofdpi-tr mode             # geçerli modu göster
-spoofdpi-tr mode always      # her zaman (açılışta da) çalış
-spoofdpi-tr mode app         # yalnızca uygulama açıkken çalış
+spoofdpi-tr on                  # korumayı aç
+spoofdpi-tr off                 # korumayı kapat
+spoofdpi-tr status              # durum
+spoofdpi-tr list                # listedeki alan adları
+spoofdpi-tr add discord.com     # alan adı ekle
+spoofdpi-tr remove discord.com  # alan adı çıkar
+spoofdpi-tr set a.com b.com     # listeyi baştan yaz
+spoofdpi-tr port 9090           # portu değiştir (varsayılan 988)
+spoofdpi-tr mode always         # çalışma modu: app ya da always
+spoofdpi-tr update-engine       # tpws'i son zapret kaynağından yeniden derle
+spoofdpi-tr upgrade-helper      # kurulu helper'ı güncelle
+spoofdpi-tr uninstall           # kaldır
 ```
 
-#### Menü Çubuğu Uygulaması
+Alt alan adları otomatik kapsanır: `discord.com` eklemek `cdn.discord.com` gibi adresleri de kapsar. Geçersiz bir girdi uyarıyla atlanır.
 
-Proje, terminal sevmeyenler için native bir **macOS menü çubuğu uygulaması** (SwiftUI) içerir.
+İki çalışma modu var:
 
-- **Ne yapar:** Menü çubuğunda (üst barda) yaşar, **dock ikonu yoktur**. Tıklayınca: koruma durumu (Korunuyorsunuz/Kapalı), **aç/kapa anahtarı**, açılır-kapanır alan adı düzenleyici (text area + Discord profili + Kaydet ve Uygula), bağlantı testi (Discord/OpenAI/Anthropic/GitHub), ayarlar (port, dil TR/EN, kaldır). **Light/Dark moda otomatik uyum**, native macOS görünümü.
-- **Nasıl derlenir/çalıştırılır:**
-  ```bash
-  cd menubar
-  ./build-app.sh
-  open "SpoofDPI-Türkiye.app"
-  ```
-  (Go + Xcode Command Line Tools gerekir. CLI bundle'a gömülüdür; ama sistem kurulumu için yine de `spoofdpi-tr install` veya `curl|bash` gerekir — GUI on/off/durum için CLI'ı kullanır.)
-- NOT: GUI, kurulu CLI'a (`spoofdpi-tr`) shell-out eder; önce CLI kurulu olmalı (install.sh).
+- `app` (varsayılan): koruma yalnızca menü çubuğu uygulaması açıkken ve anahtarı açıkken çalışır. Uygulamadan çıkınca kapanır, uygulama çökerse de küçük bir bekçi süreç kapatır. Anahtar açık bırakıldıysa uygulama bir sonraki açılışta korumayı geri açar.
+- `always`: uygulama olmadan sürekli çalışır ve bilgisayar açılınca kendiliğinden başlar. `off` açılışta başlatmayı da kapatır.
 
-#### Kaldırma (macOS)
+### Menü çubuğu uygulaması
 
-Tek satır (binary kurulu olmasa da çalışır):
+Menü çubuğunda durur, Dock'ta görünmez. Açma/kapama anahtarı, alan adı listesi (tek tıkla Discord profili dahil), bağlantı testi ve ayarlar (port, mod, Türkçe/İngilizce) içerir.
+
+```bash
+cd menubar
+./build-app.sh
+open "SpoofDPI-Türkiye.app"
+```
+
+Derlemek için Go ve Xcode Command Line Tools gerekir. Uygulama kendi içindeki `spoofdpi-tr`'yi kullanır, ama sistem kurulumu için önce bir kez `spoofdpi-tr install` çalışmış olmalıdır. Kurulum eksikse korumayı açmaya çalıştığınızda uygulama bunu söyler.
+
+### Kaldırma
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/anilsoylu/SpoofDPI-Turkiye/master/uninstall.sh | bash
 ```
 
-Binary kuruluysa alternatif:
+`spoofdpi-tr uninstall` aynı işi yapar. Korumayı kapatır; helper, sudoers kuralı, LaunchDaemon ve `/etc/resolver` altındaki kendi dosyalarını siler, `~/.spoofdpi-tr` dizinini kaldırır. Yönetici onayı verilmezse hiçbir şey silinmez. `spoofdpi-tr` komutunun kendisi `/usr/local/bin` ya da `~/.local/bin` içinde kalır; isterseniz elle silin.
 
-```bash
-spoofdpi-tr uninstall
-```
+### Nasıl çalışır
 
-Kaldırma; helper'ı durdurur, anchor'ı boşaltır, `/etc/resolver` dosyalarımızı siler (eski sürümden kalan `pf.conf` yamasını da geri alır) ve sudoers / helper / LaunchDaemon dosyalarıyla `~/.spoofdpi-tr` dizinini (tpws binary dahil) siler.
+macOS PF (Packet Filter), 443 numaralı porta giden trafiği yerel tpws motoruna yönlendirir ([bol-van/zapret](https://github.com/bol-van/zapret)). tpws, listedeki alan adları için TLS `ClientHello`'yu bölüp out-of-band bir baytla gönderir (`--split-pos=2 --oob=tls`), böylece DPI alan adını okuyamaz. Diğer bağlantılar olduğu gibi geçer. Yönlendirme sistem proxy'sine bağlı olmadığı için proxy ayarını dinlemeyen uygulamalar da kapsanır.
 
-#### Güvenlik notları
+PF kuralları Apple'ın kendi anchor'ı altına (`com.apple/spoofdpi-tr`) yüklenir, `/etc/pf.conf` değiştirilmez. Listedeki her alan adı için `/etc/resolver/<alan adı>` dosyası yazılır; bu adlar 1.1.1.1 ve 1.0.0.1 üzerinden çözülür, operatör DNS'inin verdiği sahte IP devre dışı kalır. Bu dosyalar `# managed by spoofdpi-tr` satırıyla başlar ve araç yalnızca bunlara dokunur.
 
-- **tpws kaynaktan derlenir** — hazır binary indirilmez; derlenen kaynak denetlenebilirdir (açık kaynak, [bol-van/zapret](https://github.com/bol-van/zapret)).
-- **TLS şifresi çözülmez** — araç trafiğinizin içeriğini göremez; yalnızca TLS el sıkışmasındaki SNI kaydını yeniden düzenler.
-- **Root neden gerekli?** — 443 trafiğini çekirdek seviyesinde yönlendirebilmek için PF/transparan redirect, root ayrıcalığı ister. Bu nedenle kurulumda bir kez yönetici onayı alınır; sonrası parolasız helper ile yürür.
+### Güvenlik
 
-#### Önemli notlar
-
-- Yalnızca **macOS** desteklenmektedir (Apple Silicon + Intel).
-- Teşekkürler: [bol-van/zapret](https://github.com/bol-van/zapret) — tpws DPI-bypass motoru.
+- tpws indirilmez, kurulumda kaynaktan derlenir.
+- TLS şifresi çözülmez; araç trafiğin içeriğini görmez.
+- 443 trafiğini yönlendirmek root yetkisi ister. Kurulum bu yüzden bir kez parola sorar ve yalnızca `spoofdpi-tr-helper` için parolasız bir sudoers kuralı ekler. Helper aldığı port ve pid argümanlarını kendisi doğrular.
 
 ---
 
 ## English
 
-### SpoofDPI Turkiye
+SpoofDPI Turkiye is a command line tool and menu bar app that gets past DPI (Deep Packet Inspection) blocks on macOS for the domains you choose. It works in desktop apps as well as browsers, including the Discord desktop app. Traffic to other domains is left alone.
 
-A macOS-only manager CLI for bypassing DPI (Deep Packet Inspection) blocks in Turkey. Installs with a single command.
+macOS only (Apple Silicon and Intel).
 
-#### What does it do?
-
-It bypasses DPI-based blocks on macOS. It works not only in the **browser** but also in **desktop applications (including the Discord desktop app)**. It achieves this via **transparent redirection** with macOS PF (Packet Filter): port 443 (HTTPS) traffic is redirected to the local engine at the kernel level, so even apps that do not honor the system proxy are covered.
-
-Only the domains you choose are affected (e.g. Discord); all other traffic flows directly, untouched.
-
-#### How it works
-
-- **Engine: tpws** — an open-source DPI-bypass engine ([bol-van/zapret](https://github.com/bol-van/zapret)). It is **built from source** during installation (`git clone --depth 1 zapret` → `make mac`) and placed at `~/.spoofdpi-tr/bin/tpws`. No prebuilt binary is downloaded.
-- **macOS PF transparent redirect** — PF redirects port 443 traffic to the port tpws listens on (default **988**). TLS is never decrypted; the TLS `ClientHello` is fragmented at split points and sent with an out-of-band byte (`--split-pos=2 --oob=tls`) so the DPI cannot reassemble the SNI. The rules are loaded under Apple's own anchor (`com.apple/spoofdpi-tr`); `/etc/pf.conf` is no longer patched.
-- **Split DNS** — for every hostlist domain a `/etc/resolver/<domain>` file is written (native macOS split DNS); only those domains are resolved via 1.1.1.1 / 1.0.0.1, so the fake IP returned by the ISP/router DNS is bypassed. Files start with a `# managed by spoofdpi-tr` marker; files without it (yours) are never touched.
-- **After updating** — when upgrading from an older version, run `spoofdpi-tr upgrade-helper` once (it also removes the old `pf.conf` patch).
-- **Selective** — only domains in the hostlist are desynced; everything else passes through unaffected.
-- **One-time admin** — installation asks for admin approval once (passwordless helper + sudoers); afterwards `on` / `off` run without a password.
-- **No port conflicts** — the default port 988 does not collide with Expo and similar developer tools; you can pick any port.
-
-#### Installation (macOS)
-
-Paste into your terminal:
+### Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/anilsoylu/SpoofDPI-Turkiye/master/install.sh | bash
 ```
 
-The installer:
-1. Downloads the manager binary (if a release exists) or builds it from source (requires Go — otherwise it tells you to `brew install go`).
-2. **Builds the tpws engine from source** (requires Xcode Command Line Tools / `cc` — otherwise it tells you to run `xcode-select --install`).
-3. Launches the interactive setup: asks for your port and which services (Discord etc.) to bypass, and takes a one-time admin approval.
-
-#### Usage
+The script installs the `spoofdpi-tr` command (downloaded from a release, or built with Go if there is none) and builds the tpws engine from source, which needs Xcode Command Line Tools (`xcode-select --install`). Then finish the setup:
 
 ```bash
-spoofdpi-tr on               # start bypass (passwordless)
-spoofdpi-tr off              # stop — 443 traffic flows directly (passwordless)
-spoofdpi-tr status           # show service and config status
-spoofdpi-tr add discord.com  # add a domain to the bypass list
-spoofdpi-tr remove discord.com # remove a domain from the list
-spoofdpi-tr set a.com b.com  # replace the list entirely with given domains
-spoofdpi-tr list             # list bypassed domains
-spoofdpi-tr port 9090        # change the tpws redirect port (1-65535)
-spoofdpi-tr update-engine   # rebuild the tpws engine from latest zapret source
-spoofdpi-tr upgrade-helper  # refresh the installed helper (one-time admin)
-spoofdpi-tr uninstall        # remove everything
+spoofdpi-tr install
 ```
 
-##### Run mode
+It asks for a port and the services to bypass, and asks for your admin password once. Turning protection on and off needs no password after that.
 
-- **app** (default): protection runs only while the menu bar app is open and its switch is on. It stops when you quit the app (including logout/shutdown); if the switch was on, the app turns protection back on at its next launch. If you turn the switch off yourself, it stays off when you reopen the app. Protection does not start at boot; a cleanup job runs at every boot to switch off anything a crash or power loss left behind, and a small watchdog turns protection off if the app crashes or is force-quit.
-- **always**: 24/7 without the app. `on` also enables start at boot and `off` disables it; the app is just a remote.
+If you upgraded from an older version, run `spoofdpi-tr upgrade-helper` once.
+
+### Usage
 
 ```bash
-spoofdpi-tr mode             # show the current mode
-spoofdpi-tr mode always      # run always (also at boot)
-spoofdpi-tr mode app         # run only while the app is open
+spoofdpi-tr on                  # turn protection on
+spoofdpi-tr off                 # turn protection off
+spoofdpi-tr status              # show status
+spoofdpi-tr list                # list domains
+spoofdpi-tr add discord.com     # add a domain
+spoofdpi-tr remove discord.com  # remove a domain
+spoofdpi-tr set a.com b.com     # replace the list
+spoofdpi-tr port 9090           # change the port (default 988)
+spoofdpi-tr mode always         # run mode: app or always
+spoofdpi-tr update-engine       # rebuild tpws from the latest zapret source
+spoofdpi-tr upgrade-helper      # refresh the installed helper
+spoofdpi-tr uninstall           # remove everything
 ```
 
-#### Menu Bar App
+Subdomains are covered: adding `discord.com` also covers `cdn.discord.com` and the like. Invalid entries are skipped with a warning.
 
-The project includes a native **macOS menu bar app** (SwiftUI) for those who do not like the terminal.
+There are two run modes:
 
-- **What it does:** It lives in the menu bar (top bar) and has **no dock icon**. When clicked: protection status (Protected/Off), an **on/off toggle**, a collapsible domain editor (text area + Discord profile + Save and Apply), connection test (Discord/OpenAI/Anthropic/GitHub), settings (port, language TR/EN, uninstall). **Automatic Light/Dark mode adaptation**, native macOS look.
-- **How to build/run:**
-  ```bash
-  cd menubar
-  ./build-app.sh
-  open "SpoofDPI-Türkiye.app"
-  ```
-  (Requires Go + Xcode Command Line Tools. The CLI is embedded in the bundle; but system setup still needs `spoofdpi-tr install` or `curl|bash` — the GUI uses the CLI for on/off/status.)
-- NOTE: The GUI shells out to the installed CLI (`spoofdpi-tr`); the CLI must be installed first (install.sh).
+- `app` (default): protection runs only while the menu bar app is open and its switch is on. Quitting the app turns it off, and a small watchdog turns it off if the app crashes. If the switch was left on, the app turns protection back on at its next launch.
+- `always`: runs without the app and starts by itself at boot. `off` also turns off start at boot.
 
-#### Uninstallation (macOS)
+### Menu bar app
 
-One-liner (works even if the binary is not in PATH):
+The app sits in the menu bar with no Dock icon. It has an on/off switch, the domain list (with a one-click Discord profile), a connection test, and settings for port, mode and language (Turkish or English).
+
+```bash
+cd menubar
+./build-app.sh
+open "SpoofDPI-Türkiye.app"
+```
+
+Building needs Go and Xcode Command Line Tools. The app uses its own bundled `spoofdpi-tr`, but `spoofdpi-tr install` has to run once for the system setup. If it hasn't, the app says so when you try to turn protection on.
+
+### Uninstall
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/anilsoylu/SpoofDPI-Turkiye/master/uninstall.sh | bash
 ```
 
-If the binary is already installed, you can also run:
+`spoofdpi-tr uninstall` does the same. It turns protection off, deletes the helper, the sudoers rule, the LaunchDaemon and its own files under `/etc/resolver`, and removes `~/.spoofdpi-tr`. If you decline the admin prompt, nothing is removed. The `spoofdpi-tr` command itself stays in `/usr/local/bin` or `~/.local/bin`; delete it by hand if you like.
 
-```bash
-spoofdpi-tr uninstall
-```
+### How it works
 
-Uninstall stops the helper, flushes the anchor, removes our `/etc/resolver` files (and reverts any `pf.conf` patch left by an older version), and removes the sudoers / helper / LaunchDaemon files along with the `~/.spoofdpi-tr` directory (including the tpws binary).
+macOS PF (Packet Filter) redirects traffic bound for port 443 to the local tpws engine ([bol-van/zapret](https://github.com/bol-van/zapret)). For domains on the list, tpws splits the TLS `ClientHello` and sends it with an out-of-band byte (`--split-pos=2 --oob=tls`), so the DPI cannot read the domain name. Other connections pass through unchanged. The redirect does not depend on the system proxy, so apps that ignore proxy settings are covered too.
 
-#### Security notes
+The PF rules load under Apple's own anchor (`com.apple/spoofdpi-tr`); `/etc/pf.conf` is not modified. For each listed domain the tool writes `/etc/resolver/<domain>`, so those names resolve through 1.1.1.1 and 1.0.0.1 and the fake IP from the ISP's DNS is skipped. These files start with `# managed by spoofdpi-tr`, and the tool touches no others.
 
-- **tpws is built from source** — no prebuilt binary is downloaded; the compiled source is auditable (open source, [bol-van/zapret](https://github.com/bol-van/zapret)).
-- **TLS is not decrypted** — the tool cannot see the contents of your traffic; it only rewrites the SNI record in the TLS handshake.
-- **Why root is required** — redirecting port 443 traffic at the kernel level (PF / transparent redirect) requires root privileges. That is why installation takes a one-time admin approval; everything after runs via a passwordless helper.
+### Security
 
-#### Notes
-
-- **macOS only** (Apple Silicon + Intel).
-- Credit and thanks: [bol-van/zapret](https://github.com/bol-van/zapret) — the tpws DPI-bypass engine.
+- tpws is not downloaded; it is built from source during install.
+- TLS is never decrypted, and the tool cannot see the content of your traffic.
+- Redirecting port 443 needs root. Installation therefore asks for your password once and adds a passwordless sudoers rule for `spoofdpi-tr-helper` only. The helper validates the port and pid arguments it receives.
 
 ---
 
-MIT License — Copyright (c) 2026 Anıl Soylu
+MIT License. Copyright (c) 2026 Anıl Soylu
