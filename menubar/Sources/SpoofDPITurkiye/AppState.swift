@@ -74,6 +74,13 @@ final class AppState: ObservableObject {
         cfg.mode == "always" ? "always" : "app"
     }
 
+    // CLI calls block until the helper finishes (start can take seconds); run them
+    // off the main actor so the panel stays responsive.
+    @discardableResult
+    private func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await Task.detached(operation: work).value
+    }
+
     private func watchFailedMessage() -> String {
         lang == .tr
             ? "Çökme bekçisi başlatılamadı. Şunu deneyin: spoofdpi-tr upgrade-helper"
@@ -97,10 +104,10 @@ final class AppState: ObservableObject {
         Task {
             let wasRunning = running
             if running {
-                let r = CLI.off()
+                let r = await offMain { CLI.off() }
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                let r = CLI.on()
+                let r = await offMain { CLI.on() }
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if lastMessage.isEmpty {
@@ -157,15 +164,16 @@ final class AppState: ObservableObject {
         guard m != mode else { return }
         busy = true
         Task {
-            let r = CLI.mode(m)
+            let r = await offMain { CLI.mode(m) }
             if !r.ok {
                 lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             } else if m == "app" {
-                if !CLI.watch(ProcessInfo.processInfo.processIdentifier).ok {
+                let pid = ProcessInfo.processInfo.processIdentifier
+                if !(await offMain { CLI.watch(pid) }).ok {
                     lastMessage = watchFailedMessage()
                 }
             } else {
-                CLI.unwatch()
+                await offMain { CLI.unwatch() }
             }
             refresh()
             busy = false
@@ -182,7 +190,7 @@ final class AppState: ObservableObject {
                 .components(separatedBy: .newlines)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
-            let r = CLI.set(lines)
+            let r = await offMain { CLI.set(lines) }
             lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             if lastMessage.isEmpty {
                 lastMessage = lang == .tr
@@ -198,7 +206,7 @@ final class AppState: ObservableObject {
     func uninstall() {
         busy = true
         Task {
-            CLI.uninstall()
+            await offMain { CLI.uninstall() }
             lastMessage = lang == .tr ? "Kaldırıldı." : "Uninstalled."
             refresh()
             busy = false
@@ -213,7 +221,7 @@ final class AppState: ObservableObject {
     func setPort(_ p: Int, onDone: (() -> Void)? = nil) {
         busy = true
         Task {
-            let r = CLI.setPort(p)
+            let r = await offMain { CLI.setPort(p) }
             lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             if lastMessage.isEmpty {
                 lastMessage = lang == .tr ? "Port \(p) olarak ayarlandı." : "Port set to \(p)."
