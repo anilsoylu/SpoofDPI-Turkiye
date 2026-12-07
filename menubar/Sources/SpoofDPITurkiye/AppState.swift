@@ -206,10 +206,14 @@ final class AppState: ObservableObject {
     func uninstall() {
         busy = true
         Task {
-            await offMain { CLI.uninstall() }
-            lastMessage = lang == .tr ? "Kaldırıldı." : "Uninstalled."
+            let r = await offMain { CLI.uninstall() }
             refresh()
             busy = false
+            guard r.ok else {
+                // Nothing was removed (e.g. the admin dialog was cancelled); stay open.
+                lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+                return
+            }
             // Do not leave a broken panel running after uninstall; quit.
             NSApplication.shared.terminate(nil)
         }

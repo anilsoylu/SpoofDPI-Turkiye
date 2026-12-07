@@ -398,8 +398,8 @@ func runPort(args []string) error {
 }
 
 func runUninstall(args []string) error {
-	fi, _ := os.Stdin.Stat()
-	isTTY := (fi.Mode() & os.ModeCharDevice) != 0
+	fi, statErr := os.Stdin.Stat()
+	isTTY := statErr == nil && (fi.Mode()&os.ModeCharDevice) != 0
 	forceYes := hasFlag(args, "-y", "--yes")
 
 	if isTTY && !forceYes {
@@ -414,22 +414,32 @@ func runUninstall(args []string) error {
 		}
 	}
 
-	// The legacy pf.conf patch, if any, is removed from the current content.
-	if data, err := os.ReadFile(macos.PFConfPath); err == nil {
-		script := macos.UninstallScript(string(data))
-		fmt.Println("Sistem dosyaları kaldırılıyor — yönetici parolası istenebilir...")
-		if err := macos.RunAdmin(script, "SpoofDPI Türkiye kaldırma izni"); err != nil {
-			fmt.Fprintf(os.Stderr, "uyarı: sistem temizliği hatası: %v\n", err)
+	pfConf, pfErr := os.ReadFile(macos.PFConfPath)
+	return uninstall(pfConf, pfErr, macos.RunAdmin, func() error {
+		dir, err := config.Dir()
+		if err != nil {
+			return err
 		}
-	}
+		return os.RemoveAll(dir)
+	})
+}
 
-	// Remove the config directory, including the tpws binary.
-	if dir, err := config.Dir(); err == nil {
-		if err := os.RemoveAll(dir); err != nil {
-			fmt.Fprintf(os.Stderr, "uyarı: config silinemedi: %v\n", err)
-		}
+// uninstall runs the admin cleanup first and removes the user directory (which
+// holds the tpws binary the LaunchDaemon points at) only after it succeeded, so
+// a cancelled password dialog leaves a working install behind.
+func uninstall(pfConf []byte, pfErr error, runAdmin func(script, prompt string) error, removeUserDir func() error) error {
+	// The legacy pf.conf patch, if any, is removed from the current content;
+	// an unreadable pf.conf means no legacy cleanup, not no admin cleanup.
+	if pfErr != nil {
+		pfConf = nil
 	}
-
+	fmt.Println("Sistem dosyaları kaldırılıyor — yönetici parolası istenebilir...")
+	if err := runAdmin(macos.UninstallScript(string(pfConf)), "SpoofDPI Türkiye kaldırma izni"); err != nil {
+		return fmt.Errorf("sistem temizliği başarısız, hiçbir şey kaldırılmadı; tekrar deneyin: %w", err)
+	}
+	if err := removeUserDir(); err != nil {
+		fmt.Fprintf(os.Stderr, "uyarı: config silinemedi: %v\n", err)
+	}
 	fmt.Println("✓ Tamamen kaldırıldı.")
 	return nil
 }

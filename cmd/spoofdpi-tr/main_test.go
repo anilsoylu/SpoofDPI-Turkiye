@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -45,5 +46,33 @@ func TestMergeDomains(t *testing.T) {
 	// set with no arguments clears the list.
 	if got, _, err := mergeDomains(nil, nil); err != nil || len(got) != 0 {
 		t.Errorf("no args: got %v, %v", got, err)
+	}
+}
+
+func TestUninstall(t *testing.T) {
+	adminOK := func(adminCalls, dirCalls *int) (func(string, string) error, func() error) {
+		return func(string, string) error { *adminCalls++; return nil },
+			func() error { *dirCalls++; return nil }
+	}
+
+	// Unreadable pf.conf still runs the admin cleanup and removes the user dir.
+	var admin, dir int
+	run, rm := adminOK(&admin, &dir)
+	if err := uninstall(nil, errors.New("read failed"), run, rm); err != nil {
+		t.Errorf("unreadable pf.conf: unexpected error %v", err)
+	}
+	if admin != 1 || dir != 1 {
+		t.Errorf("unreadable pf.conf: admin=%d dir=%d, want 1 and 1", admin, dir)
+	}
+
+	// A failed admin run (cancelled dialog) keeps the user dir and returns an error.
+	admin, dir = 0, 0
+	_, rm = adminOK(&admin, &dir)
+	failing := func(string, string) error { admin++; return errors.New("cancelled") }
+	if err := uninstall([]byte("x"), nil, failing, rm); err == nil {
+		t.Error("admin failure: want an error")
+	}
+	if dir != 0 {
+		t.Errorf("admin failure: user dir removed %d times, want 0", dir)
 	}
 }
