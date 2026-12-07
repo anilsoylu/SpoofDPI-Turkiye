@@ -20,13 +20,8 @@ func Categories() []Category {
 			// (cdn.discordapp.com, gateway.discord.gg vb.) otomatik kapsar.
 			Domains: []string{
 				"discord.com",
-				"discordapp.com",
 				"discord.gg",
-				"discordapp.net",
-				"discord.media",
-				"discordcdn.com",
-				"discord.dev",
-				"discordstatus.com",
+				"discordapp.com",
 			},
 		},
 		// İleride topluluk katkısıyla genişletilebilecek diğer kategoriler.

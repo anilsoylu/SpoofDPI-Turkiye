@@ -25,11 +25,8 @@ struct MenuBarPanel: View {
     // Discord hızlı profili — her satır bir kök alan adı.
     private let discordDomains = [
         "discord.com",
-        "discordapp.com",
         "discord.gg",
-        "discordapp.net",
-        "discord.media",
-        "discordcdn.com",
+        "discordapp.com",
     ]
 
     var body: some View {
