@@ -69,9 +69,19 @@ func Autostart(port int) error {
 	return runHelper("autostart", strconv.Itoa(port))
 }
 
-// AutostartOff, boot işini kaldırır (idempotent).
+// AutostartOff, boot işini "açılışta stop" olarak yazar (idempotent; app modu).
 func AutostartOff() error {
 	return runHelper("autostart", "off")
+}
+
+// Watch, verilen pid ölünce korumayı kapatan bekçiyi başlatır.
+func Watch(pid int) error {
+	return runHelper("watch", strconv.Itoa(pid))
+}
+
+// Unwatch, bekçiyi durdurur.
+func Unwatch() error {
+	return runHelper("unwatch")
 }
 
 func runHelper(args ...string) error {
@@ -145,6 +155,7 @@ func UninstallScript(pfConf string) string {
 	b.WriteString("set +e\n")
 
 	// Daemon'u durdur (best-effort; pf güvenliğini etkilemez).
+	fmt.Fprintf(&b, "%q unwatch 2>/dev/null\n", HelperPath)
 	fmt.Fprintf(&b, "%q stop 2>/dev/null\n", HelperPath)
 
 	b.WriteString(legacyPFCleanupScript(pfConf))

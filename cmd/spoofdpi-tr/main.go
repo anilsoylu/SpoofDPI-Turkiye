@@ -46,6 +46,10 @@ func main() {
 		err = runSet(args)
 	case "port":
 		err = runPort(args)
+	case "watch": // dahili: menü çubuğu uygulaması kullanır
+		err = runWatch(args)
+	case "unwatch": // dahili
+		err = macos.Unwatch()
 	case "mode":
 		err = runMode(args)
 	case "uninstall":
@@ -480,13 +484,25 @@ func refreshIfRunning(cfg *config.Config) error {
 	return nil
 }
 
-// syncAutostart, always modunda boot işini güncel portla yazar; app modunda
-// dokunmaz (app modunda açılışta hiçbir şey başlamaz).
-func syncAutostart(cfg *config.Config) error {
-	if cfg.RunMode() != config.ModeAlways {
-		return nil
+// runWatch, <pid> ölünce korumayı kapatan bekçiyi başlatır (dahili komut).
+func runWatch(args []string) error {
+	pid := 0
+	if len(args) != 1 {
+		return fmt.Errorf("kullanım: spoofdpi-tr watch <pid>")
 	}
-	return macos.Autostart(cfg.Port)
+	if _, err := fmt.Sscanf(args[0], "%d", &pid); err != nil {
+		return fmt.Errorf("geçersiz pid: %s", args[0])
+	}
+	return macos.Watch(pid)
+}
+
+// syncAutostart, boot işini moda göre yazar: always → açılışta start (güncel
+// port); app → açılışta stop (çökme/güç kesintisinden kalanı temizler).
+func syncAutostart(cfg *config.Config) error {
+	if cfg.RunMode() == config.ModeAlways {
+		return macos.Autostart(cfg.Port)
+	}
+	return macos.AutostartOff()
 }
 
 // runMode, çalışma modunu gösterir ya da değiştirir. Servis çalışırken always
@@ -511,8 +527,13 @@ func runMode(args []string) error {
 	if !installedSystemFiles() {
 		return nil
 	}
-	if cfg.Mode == config.ModeAlways && macos.IsRunning() {
-		return macos.Autostart(cfg.Port)
+	if cfg.Mode == config.ModeAlways {
+		// always modunda bekçi olmamalı; uygulama kapanınca korumayı kapatırdı.
+		_ = macos.Unwatch()
+		if macos.IsRunning() {
+			return macos.Autostart(cfg.Port)
+		}
+		return nil
 	}
 	return macos.AutostartOff()
 }

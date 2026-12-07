@@ -37,6 +37,8 @@ const (
 	// Açılışta başlatma işi (mode=always): helper autostart yazar/siler.
 	BootDaemonPath = "/Library/LaunchDaemons/com.spoofdpi-tr.boot.plist"
 	BootDaemonID   = "com.spoofdpi-tr.boot"
+	// Bekçi (watch) sürecinin pid dosyası.
+	WatchPidPath = "/var/run/spoofdpi-tr-watch.pid"
 )
 
 // HasLegacyAnchor, pf.conf'ta eski sürümden kalma anchor satırı olup olmadığını döndürür.

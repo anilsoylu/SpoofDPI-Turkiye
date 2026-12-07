@@ -36,6 +36,8 @@ import (
 //	                                 kendiliğinden geri gelmesin.
 //	autostart <port>|off           : mode=always için açılışta `start <port>` çalıştıran
 //	                                 boot plist'ini yaz (şimdi yüklenmez) ya da sil.
+//	watch <pid>                    : <pid> ölünce (çökme/zorla kapatma) stop'u çalıştıran
+//	                                 ayrık bekçiyi başlat; unwatch onu durdurur.
 //	status                         : tpws çalışıyor mu + anchor dolu mu + dns dolu mu.
 func HelperScript(tpwsBin, hostlist, excludes string) string {
 	// %[n]$s ile alan adlarını sabitlere bağlıyoruz; bash içindeki $1/$2 gibi
@@ -57,6 +59,8 @@ RESOLVER_MARKER=%[9]q
 BOOT_PLIST=%[11]q
 BOOT_ID=%[12]q
 HELPER=%[13]q
+WATCH_PIDFILE=%[14]q
+WATCH_INTERVAL="${WATCH_INTERVAL:-2}"
 
 # load_anchor, kuralları Apple'ın com.apple alt anchor'ına stdin'den yükler
 # (kalıcı kural dosyası yok; açılışta kendiliğinden gelmez). Tek negatif tablo:
@@ -83,11 +87,24 @@ check_port() {
   fi
 }
 
-# write_boot_plist, açılışta "helper start <port>" çalıştıran tek seferlik işi
-# yazar (mode=always). KeepAlive yok: yalnızca açılışta bir kez koşar; şimdi
-# bootstrap edilmez.
+# check_pid, $1'i doğrular: yalnızca rakam, 1..99999999. Aksi halde 2 ile çıkar.
+check_pid() {
+  case "$1" in
+    ''|*[!0-9]*) echo "gecersiz pid: $1" >&2; exit 2 ;;
+  esac
+  if [ "${#1}" -gt 8 ] || [ "$1" -lt 1 ]; then
+    echo "pid 1-99999999 araliginda olmali: $1" >&2; exit 2
+  fi
+}
+
+# write_boot_plist, açılışta çalışacak tek seferlik işi yazar: "start <port>"
+# (mode=always) ya da "stop" (mode=app: çökme/elektrik kesintisinden kalanı
+# her açılışta temizler). KeepAlive yok; şimdi bootstrap edilmez.
+# Kullanım: write_boot_plist start <port> | write_boot_plist stop
 write_boot_plist() {
-  local port="$1"
+  local args="		<string>$1</string>"
+  [ $# -lt 2 ] || args="${args}
+		<string>$2</string>"
   cat > "$BOOT_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -98,8 +115,7 @@ write_boot_plist() {
 	<key>ProgramArguments</key>
 	<array>
 		<string>${HELPER}</string>
-		<string>start</string>
-		<string>${port}</string>
+${args}
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -276,6 +292,37 @@ daemon_start() {
   launchctl bootstrap system "$PLIST"
 }
 
+# do_stop, korumayı kapatır: daemon + anchor + resolver + plist. İdempotent;
+# stop komutu ve watch bekçisi paylaşır.
+do_stop() {
+  daemon_stop
+  pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
+  remove_resolvers " "
+  flush_dns
+  # launchd bootstraps every plist in /Library/LaunchDaemons at boot, so leaving
+  # the file behind turns protection back on by itself. start rewrites it.
+  rm -f "$PLIST"
+}
+
+# watcher_pid, pidfile'ın adını verdiği bekçi YAŞIYORSA (ve komut satırı bu
+# script ise; PID yeniden kullanımına karşı) pid'ini yazdırır.
+watcher_pid() {
+  local wp cmd
+  wp="$(cat "$WATCH_PIDFILE" 2>/dev/null || true)"
+  case "$wp" in ''|*[!0-9]*) return 0 ;; esac
+  cmd="$(ps -p "$wp" -o command= 2>/dev/null || true)"
+  case "$cmd" in
+    *"${0##*/}"*) printf '%%s' "$wp" ;;
+  esac
+}
+
+kill_watcher() {
+  local wp
+  wp="$(watcher_pid)"
+  [ -z "$wp" ] || kill "$wp" 2>/dev/null || true
+  rm -f "$WATCH_PIDFILE"
+}
+
 daemon_stop() {
   launchctl bootout "system/${DAEMON_ID}" >/dev/null 2>&1 || \
     launchctl unload -w "$PLIST" >/dev/null 2>&1 || true
@@ -354,32 +401,48 @@ case "$cmd" in
     echo "spoofdpi-tr basladi (port ${port})"
     ;;
   stop)
-    daemon_stop
-    pfctl -a "$PF_ANCHOR" -F all 2>/dev/null || true
-    remove_resolvers " "
-    flush_dns
-    # launchd bootstraps every plist in /Library/LaunchDaemons at boot, so leaving
-    # the file behind turns protection back on by itself. start rewrites it.
-    rm -f "$PLIST"
+    do_stop
     echo "spoofdpi-tr durdu"
     ;;
   autostart)
-    # mode=always: açılışta korumayı başlatan boot işini yaz/sil. Argüman
-    # yine ayrıcalık sınırında doğrulanır: <port> ya da "off".
+    # Boot işini yazar. <port>: açılışta start (mode=always). off: açılışta
+    # stop (mode=app; çökme/güç kesintisinden kalanı temizler), plist silinmez.
+    # Argüman yine ayrıcalık sınırında doğrulanır.
     arg="${2:-}"
     case "$arg" in
       off)
-        launchctl bootout "system/${BOOT_ID}" >/dev/null 2>&1 || true
-        rm -f "$BOOT_PLIST"
-        echo "acilista baslatma kapali"
+        write_boot_plist stop
+        echo "acilista baslatma kapali (acilista stop)"
         ;;
       *)
         if [ -z "$arg" ]; then echo "kullanim: autostart <port>|off" >&2; exit 2; fi
         check_port "$arg"
-        write_boot_plist "$arg"
+        write_boot_plist start "$arg"
         echo "acilista baslatma acik (port ${arg})"
         ;;
     esac
+    ;;
+  watch)
+    # Uygulama çökerse/zorla kapatılırsa korumayı kapatan bekçi. <pid> yalnızca
+    # rakam olmalı; başlangıç zamanı (lstart) PID yeniden kullanımını ayırt eder.
+    wpid="${2:-}"
+    check_pid "$wpid"
+    started="$(ps -p "$wpid" -o lstart= 2>/dev/null || true)"
+    if [ -z "$started" ]; then echo "pid yok: $wpid" >&2; exit 1; fi
+    kill_watcher
+    (
+      while [ "$(ps -p "$wpid" -o lstart= 2>/dev/null || true)" = "$started" ]; do
+        sleep "$WATCH_INTERVAL"
+      done
+      do_stop || true
+      rm -f "$WATCH_PIDFILE"
+    ) </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$WATCH_PIDFILE"
+    echo "bekci basladi (pid ${wpid})"
+    ;;
+  unwatch)
+    kill_watcher
+    echo "bekci durdu"
     ;;
   status)
     # "calisiyor" yalnızca daemon yüklü VE port dinleniyorsa raporlanır; böylece
@@ -405,6 +468,11 @@ case "$cmd" in
     else
       echo "pf-anchor: bos"
     fi
+    if [ -n "$(watcher_pid)" ]; then
+      echo "watch: aktif"
+    else
+      echo "watch: yok"
+    fi
     # DNS half: a resolver file exists for at least one listed domain.
     if has_listed_resolver; then
       echo "dns: dolu"
@@ -413,12 +481,12 @@ case "$cmd" in
     fi
     ;;
   *)
-    echo "kullanim: spoofdpi-tr-helper start|stop|status|autostart" >&2
+    echo "kullanim: spoofdpi-tr-helper start|stop|status|autostart|watch|unwatch" >&2
     exit 2
     ;;
 esac
 `, PFAnchor, PFConfPath, LaunchDaemonPath, LaunchDaemonID, tpwsBin, hostlist, excludes,
-		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath)
+		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath, WatchPidPath)
 }
 
 // Plist üretimi TEK KAYNAK olarak helper'ın write_plist fonksiyonundadır (#2);
