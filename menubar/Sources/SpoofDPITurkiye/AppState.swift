@@ -121,6 +121,8 @@ final class AppState: ObservableObject {
         if defaults.bool(forKey: Self.wantedKey) && !running {
             toggle()
         }
+        // Çökme/zorla kapatma/güç kaybında korumayı kapatacak bekçi.
+        CLI.watch(ProcessInfo.processInfo.processIdentifier)
     }
 
     // Çıkış kancası (applicationWillTerminate; oturum kapatma/kapanışta da
@@ -135,7 +137,13 @@ final class AppState: ObservableObject {
         busy = true
         Task {
             let r = CLI.mode(m)
-            if !r.ok { lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if !r.ok {
+                lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if m == "app" {
+                CLI.watch(ProcessInfo.processInfo.processIdentifier)
+            } else {
+                CLI.unwatch()
+            }
             refresh()
             busy = false
         }

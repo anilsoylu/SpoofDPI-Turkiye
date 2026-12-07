@@ -82,6 +82,14 @@ enum CLI {
     @discardableResult
     static func mode(_ m: String) -> (out: String, ok: Bool) { run(["mode", m]) }
 
+    /// Bekçiyi başlatır: bu pid ölünce (çökme/zorla kapatma) koruma kapanır.
+    @discardableResult
+    static func watch(_ pid: Int32) -> (out: String, ok: Bool) { run(["watch", "\(pid)"]) }
+
+    /// Bekçiyi durdurur.
+    @discardableResult
+    static func unwatch() -> (out: String, ok: Bool) { run(["unwatch"]) }
+
     /// `spoofdpi-tr status` çıktısını döndürür (durum tespiti için).
     @discardableResult
     static func status() -> (out: String, ok: Bool) { run(["status"]) }
