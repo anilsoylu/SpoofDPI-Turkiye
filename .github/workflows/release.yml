@@ -1,7 +1,7 @@
 name: release
 
-# v* etiketi push edildiginde GoReleaser ile darwin arm64 + x86_64 tar.gz uretir
-# ve GitHub Release'e yukler. Sonra install.sh / uninstall.sh bunlari indirebilir.
+# Pushing a v* tag builds darwin arm64 and x86_64 tar.gz archives with GoReleaser and
+# uploads them to the GitHub Release, which install.sh and uninstall.sh can download.
 on:
   push:
     tags:

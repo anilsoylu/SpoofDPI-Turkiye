@@ -1,35 +1,35 @@
 import Foundation
 
-// MARK: - Dil
+// MARK: - Language
 
 enum Lang: String, CaseIterable {
     case tr = "TR"
     case en = "EN"
 }
 
-// MARK: - Çeviri sözlüğü
+// MARK: - Translation table
 
 private let translations: [String: [Lang: String]] = [
     "btn.saveapply":            [.tr: "Kaydet ve Uygula",      .en: "Save & Apply"],
     "btn.apply":                [.tr: "Uygula",                .en: "Apply"],
-    // Onay
+    // Confirmation
     "uninstall.confirm":        [.tr: "SpoofDPI Türkiye'yi tamamen kaldırmak istediğinizden emin misiniz?",
                                  .en: "Are you sure you want to completely uninstall SpoofDPI Türkiye?"],
     "uninstall.confirm.btn":    [.tr: "Kaldır",               .en: "Uninstall"],
     "cancel":                   [.tr: "İptal",                 .en: "Cancel"],
 
-    // MARK: - Native panel (yeni tasarım)
+    // MARK: - Native panel
     "app.title":                [.tr: "SpoofDPI Türkiye",      .en: "SpoofDPI Türkiye"],
     "row.port":                 [.tr: "Port",                  .en: "Port"],
     "section.domains":          [.tr: "ALAN ADLARI",           .en: "DOMAINS"],
     "domains.hint":             [.tr: "Her satıra bir alan adı yazın.", .en: "One domain per line."],
     "footer.test":              [.tr: "Bağlantı testi",        .en: "Connection test"],
     "footer.settings":          [.tr: "Ayarlar",               .en: "Settings"],
-    // Bağlantı testi sayfası
+    // Connection test page
     "test.title":               [.tr: "Bağlantı Testi",        .en: "Connection Test"],
     "test.run":                 [.tr: "Testi Çalıştır",        .en: "Run Test"],
     "test.idle":                [.tr: "Test edilmedi",         .en: "Not tested"],
-    // Ayarlar sayfası
+    // Settings page
     "settings.title":           [.tr: "Ayarlar",               .en: "Settings"],
     "settings.port":            [.tr: "Port",                  .en: "Port"],
     "settings.port.invalid":    [.tr: "Port 1-65535 aralığında olmalı.", .en: "Port must be between 1 and 65535."],
@@ -46,7 +46,7 @@ private let translations: [String: [Lang: String]] = [
     "settings.quit":            [.tr: "Uygulamadan Çık",       .en: "Quit App"],
     "done":                     [.tr: "Bitti",                 .en: "Done"],
 
-    // MARK: - Durum kartı (kahraman) + geri bildirim + kurulum
+    // MARK: - Status card (hero), feedback and install
     "status.protected.title":   [.tr: "Korunuyorsunuz",        .en: "Protected"],
     "status.protected.sub":     [.tr: "site korunuyor",        .en: "sites protected"],
     "status.off.title":         [.tr: "Koruma kapalı",         .en: "Protection off"],
@@ -56,7 +56,7 @@ private let translations: [String: [Lang: String]] = [
     "install.run":              [.tr: "Terminal'de şunu çalıştırın:", .en: "Run this in Terminal:"],
 ]
 
-// MARK: - Namespace (AppState.Localization.t erişimi için)
+// MARK: - Namespace (for AppState.Localization.t access)
 
 enum Localization {
     static func t(_ key: String, lang: Lang) -> String {

@@ -5,14 +5,14 @@ OWNER="anilsoylu"
 REPO="SpoofDPI-Turkiye"
 BIN_NAME="spoofdpi-tr"
 
-# tpws motoru (bol-van/zapret) kaynaktan derlenir — indirilmiş binary YOK.
+# The tpws engine (bol-van/zapret) is built from source; no prebuilt binary is downloaded.
 ZAPRET_REPO="https://github.com/bol-van/zapret"
 SPOOF_DIR="$HOME/.spoofdpi-tr"
 TPWS_DIR="$SPOOF_DIR/bin"
 TPWS_BIN="$TPWS_DIR/tpws"
 
-# Bayraklar: --rebuild-tpws verilirse kurulu motor yeniden derlenir.
-# (curl ile: curl ... | bash -s -- --rebuild-tpws)
+# Flags: --rebuild-tpws rebuilds the installed engine.
+# (via curl: curl ... | bash -s -- --rebuild-tpws)
 REBUILD_TPWS=0
 for arg in "$@"; do
   case "$arg" in
@@ -25,20 +25,18 @@ for arg in "$@"; do
   esac
 done
 
-# Platform kontrolü — yalnızca macOS.
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "Bu araç şu an yalnızca macOS destekler." >&2
   exit 1
 fi
 
-# Mimari.
 case "$(uname -m)" in
   arm64) ARCH="arm64" ;;
   x86_64) ARCH="x86_64" ;;
   *) echo "Desteklenmeyen mimari: $(uname -m)" >&2; exit 1 ;;
 esac
 
-# Kurulum dizini (yazılabilir olanı seç).
+# Install directory (pick a writable one).
 if [ -w "/usr/local/bin" ]; then
   INSTALL_DIR="/usr/local/bin"
 else
@@ -47,7 +45,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 1) Yönetici (manager) binary'sini edin: önce release, yoksa kaynaktan derle.
+# 1) Get the manager binary: a release download first, otherwise build from source.
 # ---------------------------------------------------------------------------
 install_manager_from_release() {
   TAG="$(curl -fsSL "https://api.github.com/repos/${OWNER}/${REPO}/releases/latest" \
@@ -88,15 +86,14 @@ if ! install_manager_from_release; then
   install_manager_from_source
 fi
 
-# PATH uyarısı.
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;
   *) echo "Not: $INSTALL_DIR PATH'te değil. ~/.zshrc içine ekleyin: export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
 esac
 
 # ---------------------------------------------------------------------------
-# 2) tpws motorunu KAYNAKTAN derle (bol-van/zapret -> make mac).
-#    İndirilmiş binary kullanılmaz (güvenlik: denetlenebilir, kaynaktan derleme).
+# 2) Build the tpws engine from source (bol-van/zapret -> make mac).
+#    No prebuilt binary is used (security: auditable, built from source).
 # ---------------------------------------------------------------------------
 build_tpws_from_source() {
   if [ "$REBUILD_TPWS" -eq 0 ] && [ -x "$TPWS_BIN" ]; then
@@ -104,7 +101,7 @@ build_tpws_from_source() {
     return 0
   fi
 
-  # Derleyici (cc/clang) gerekir — Xcode Command Line Tools.
+  # A compiler (cc/clang) is required: Xcode Command Line Tools.
   if ! command -v cc &>/dev/null && ! command -v clang &>/dev/null; then
     echo "C derleyicisi (cc/clang) bulunamadı." >&2
     echo "Xcode Command Line Tools kurun: xcode-select --install" >&2
@@ -141,7 +138,7 @@ build_tpws_from_source() {
 build_tpws_from_source
 
 # ---------------------------------------------------------------------------
-# 3) İnteraktif kurulumu başlat (tek seferlik admin onayı içerir).
+# 3) Start the interactive setup (includes a one-time admin approval).
 # ---------------------------------------------------------------------------
 if [ -t 0 ]; then
   echo

@@ -1,9 +1,9 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Menü çubuğu paneli (native macOS / Control Center stili)
+// MARK: - Menu bar panel (native macOS / Control Center style)
 
-// Popover içi ekranlar — sheet yerine tek pencere içinde gezinme (BUG4 fix).
+// Screens inside the popover: navigation happens in a single window, not in sheets.
 enum PanelScreen {
     case main
     case settings
@@ -13,16 +13,16 @@ enum PanelScreen {
 struct MenuBarPanel: View {
     @EnvironmentObject private var state: AppState
     @State private var domainsText: String = ""
-    // Aktif ekran. Sheet kullanmıyoruz; geri butonuyla main'e döneriz.
+    // Active screen. Sheets are not used; the back button returns to main.
     @State private var screen: PanelScreen = .main
-    // TextEditor'ın odakta olup olmadığı. domainsText'i state.domains ile yalnızca
-    // editor ODAKTA DEĞİLKEN senkronlarız: kullanıcı yazarken ezilmez (BUG3),
-    // harici/kaydet sonrası değişimler yansır (#5: stale TextEditor düzeltildi).
+    // Whether the TextEditor is focused. domainsText syncs with state.domains only while
+    // the editor is NOT focused, so typing is never overwritten while external or
+    // post-save changes still show up.
     @FocusState private var domainsFocused: Bool
-    // ALAN ADLARI bölümü açılır-kapanır. Varsayılan KAPALI — panel daha ferah.
+    // The DOMAINS section is collapsible and starts collapsed to keep the panel compact.
     @State private var domainsExpanded = false
 
-    // Discord hızlı profili — her satır bir kök alan adı.
+    // Discord quick profile: one root domain per line.
     private let discordDomains = [
         "discord.com",
         "discord.gg",
@@ -46,20 +46,18 @@ struct MenuBarPanel: View {
         // Report the full ideal height so the hosting popover sizes to the
         // content (NSHostingController.sizingOptions = .preferredContentSize).
         .fixedSize(horizontal: false, vertical: true)
-        // Pencere her açıldığında durumu tazele: servis app dışında
-        // değişmiş olabilir (terminal, reboot) — stale yeşil tik önlenir.
-        // refresh() ~60ms, açılışta hissedilmez.
+        // Refresh the status every time the window opens: the service may have changed
+        // outside the app (terminal, reboot). refresh() takes about 60ms, unnoticeable here.
         .onAppear {
             state.refresh()
             syncDomainsTextIfUnfocused()
         }
-        // state.domains harici/kaydet sonrası değişirse metni senkronla — ama
-        // YALNIZCA editor odakta değilken (kullanıcı yazarken ezme; BUG3 korunur,
-        // #5: stale TextEditor çözülür).
+        // Sync the text when state.domains changes externally or after a save, but only
+        // while the editor is not focused (never overwrite typing).
         .onChange(of: state.domains) { _, _ in syncDomainsTextIfUnfocused() }
     }
 
-    // MARK: - Ana ekran
+    // MARK: - Main screen
 
     private var mainScreen: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -78,9 +76,8 @@ struct MenuBarPanel: View {
         .padding(16)
     }
 
-    // domainsText'i state.domains ile senkronlar — YALNIZCA editor odakta
-    // değilken. Kullanıcı yazarken çağrılsa bile odak nedeniyle metni ezmez
-    // (BUG3); harici/kaydet sonrası değişimleri yansıtır (#5).
+    // Syncs domainsText with state.domains, only while the editor is not focused, so
+    // typing is never overwritten while external or post-save changes still show up.
     private func syncDomainsTextIfUnfocused() {
         guard !domainsFocused else { return }
         let joined = state.domains.joined(separator: "\n")
@@ -89,7 +86,7 @@ struct MenuBarPanel: View {
         }
     }
 
-    // MARK: - Header (minik marka, durum noktası kahraman karta taşındı)
+    // MARK: - Header
 
     private var header: some View {
         HStack(spacing: 7) {
@@ -102,7 +99,7 @@ struct MenuBarPanel: View {
         }
     }
 
-    // MARK: - Kahraman: koruma durumu kartı + aksiyon geri bildirimi
+    // MARK: - Hero: protection status card and action feedback
 
     private var heroSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -151,7 +148,7 @@ struct MenuBarPanel: View {
 
     private var subtitle: String {
         if state.running {
-            // "\(sayı) site korunuyor · port \(port)"
+            // "<count> sites protected · port <port>"
             return "\(state.domains.count) \(state.t("status.protected.sub")) · \(state.t("row.port").lowercased()) \(state.port)"
         } else {
             return state.t("status.off.sub")
@@ -180,7 +177,7 @@ struct MenuBarPanel: View {
         .padding(.horizontal, 2)
     }
 
-    // MARK: - Kurulu değil — net uyarı kartı
+    // MARK: - Not installed warning card
 
     private var installCommand = "curl -fsSL https://raw.githubusercontent.com/anilsoylu/SpoofDPI-Turkiye/master/install.sh | bash"
 
@@ -225,11 +222,11 @@ struct MenuBarPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    // MARK: - Alan adları (sürtünmeyi azalt)
+    // MARK: - Domains
 
     private var domainsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Açılır-kapanır başlık satırı — tüm satır tıklanabilir.
+            // Collapsible header row; the whole row is clickable.
             Button {
                 domainsExpanded.toggle()
             } label: {
@@ -279,9 +276,9 @@ struct MenuBarPanel: View {
                 }
 
                 Button {
-                    // Kaydet → CLI set → persist. Tamamlanınca normalize edilmiş
-                    // listeyle metni yeniden senkronla (BUG3: kaydet gerçekten
-                    // persist eder, panel kapanıp açılınca domainler durur).
+                    // Save -> CLI set -> persist. When it finishes, re-sync the text with the
+                    // normalized list, so a save really persists and the domains survive closing and
+                    // reopening the panel.
                     state.applyDomains(domainsText) { normalized in
                         domainsText = normalized.joined(separator: "\n")
                     }

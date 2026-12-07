@@ -1,16 +1,16 @@
 import Foundation
 
-/// spoofdpi-tr binary'sini bulup Process ile çalıştıran katman.
+/// Layer that locates the spoofdpi-tr binary and runs it with Process.
 enum CLI {
 
-    /// Bilinen konumlarda spoofdpi-tr binary'sini arar; bulursa tam yolunu döndürür.
+    /// Looks for the spoofdpi-tr binary in known locations and returns its full path.
     static func findBinary() -> String? {
-        // 0. Uygulama paketine gömülü CLI (kendi kendine yeten kurulum) — önce buna bak.
+        // 0. CLI embedded in the app bundle (self-contained install); checked first.
         if let res = Bundle.main.resourceURL?.appendingPathComponent("spoofdpi-tr"),
            FileManager.default.isExecutableFile(atPath: res.path) {
             return res.path
         }
-        // 1. PATH env değişkeninden ara.
+        // 1. Search PATH.
         if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
             for dir in pathEnv.split(separator: ":") {
                 let candidate = "\(dir)/spoofdpi-tr"
@@ -19,7 +19,7 @@ enum CLI {
                 }
             }
         }
-        // 2. Sabit konumlar.
+        // 2. Fixed locations.
         let fixed = [
             "/usr/local/bin/spoofdpi-tr",
             "/opt/homebrew/bin/spoofdpi-tr",
@@ -33,8 +33,8 @@ enum CLI {
         return nil
     }
 
-    /// Binary'yi verilen argümanlarla çalıştırır; stdout+stderr toplar.
-    /// - Returns: (out: birleşik çıktı, ok: exit code 0 ise true)
+    /// Runs the binary with the given arguments and collects stdout and stderr.
+    /// - Returns: (out: combined output, ok: true when the exit code is 0)
     @discardableResult
     static func run(_ args: [String]) -> (out: String, ok: Bool) {
         guard let bin = findBinary() else {
@@ -61,7 +61,7 @@ enum CLI {
         return (out, ok)
     }
 
-    // MARK: - Yardımcı metodlar
+    // MARK: - Helpers
 
     @discardableResult
     static func on() -> (out: String, ok: Bool) { run(["on"]) }
@@ -74,27 +74,27 @@ enum CLI {
     @discardableResult
     static func setPort(_ p: Int) -> (out: String, ok: Bool) { run(["port", "\(p)"]) }
 
-    /// Çalışma modunu değiştirir ("app" | "always").
+    /// Sets the run mode ("app" or "always").
     @discardableResult
     static func mode(_ m: String) -> (out: String, ok: Bool) { run(["mode", m]) }
 
-    /// Bekçiyi başlatır: bu pid ölünce (çökme/zorla kapatma) koruma kapanır.
+    /// Starts the watcher: when this pid dies (crash or force quit), protection turns off.
     @discardableResult
     static func watch(_ pid: Int32) -> (out: String, ok: Bool) { run(["watch", "\(pid)"]) }
 
-    /// Bekçiyi durdurur.
+    /// Stops the watcher.
     @discardableResult
     static func unwatch() -> (out: String, ok: Bool) { run(["unwatch"]) }
 
-    /// `spoofdpi-tr status` çıktısını döndürür (durum tespiti için).
+    /// Returns the output of `spoofdpi-tr status`.
     @discardableResult
     static func status() -> (out: String, ok: Bool) { run(["status"]) }
 
-    /// Domain listesini tamamen verilen liste ile değiştirir.
+    /// Replaces the whole domain list with the given one.
     @discardableResult
     static func set(_ domains: [String]) -> (out: String, ok: Bool) { run(["set"] + domains) }
 
-    /// Tüm yapılandırmayı kaldırır (-y ile onay sorulmadan).
+    /// Removes all configuration (-y skips the confirmation prompt).
     @discardableResult
     static func uninstall() -> (out: String, ok: Bool) { run(["uninstall", "-y"]) }
 }

@@ -1,6 +1,6 @@
-# GoReleaser yapılandırması — https://goreleaser.com
-# Yalnızca yönetici (manager) binary'sini (spoofdpi-tr) derler.
-# tpws motoru burada DEĞİLDİR — install.sh onu kaynaktan derler (bol-van/zapret).
+# GoReleaser configuration: https://goreleaser.com
+# Builds only the manager binary (spoofdpi-tr).
+# The tpws engine is not built here: install.sh builds it from source (bol-van/zapret).
 # Asset name and archive layout are checked against install.sh by internal/contracts.
 version: 2
 
@@ -26,7 +26,7 @@ builds:
 
 archives:
   - id: default
-    # amd64 → x86_64 (upstream spoofdpi ve install.sh konvansiyonu)
+    # amd64 -> x86_64 (convention of upstream spoofdpi and install.sh)
     name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}'
     formats:
       - tar.gz
