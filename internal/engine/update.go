@@ -23,7 +23,7 @@ func BuildFromSource(repoURL string) error {
 	}
 	if _, err := exec.LookPath("cc"); err != nil {
 		if _, err := exec.LookPath("clang"); err != nil {
-			return fmt.Errorf("C derleyicisi (cc/clang) bulunamadı (Xcode Command Line Tools): %w", err)
+			return fmt.Errorf("derleyici (cc/clang) bulunamadı (Xcode Command Line Tools): %w", err)
 		}
 	}
 

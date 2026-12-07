@@ -1,8 +1,7 @@
 name: ci
 
-# Yerel CI: .githooks/pre-push her push'tan once ayni kontrolleri calistirir
-# (bkz. RELEASING.md). Merge kuyrugu olmadigindan tam set her PR'da da calisir;
-# disaridan gelen PR'lar boylece test edilir. Acik repoda ucretsizdir.
+# The full suite runs on every PR (there is no merge queue), so outside PRs get
+# tested too. Free for a public repo.
 on:
   pull_request:
   workflow_dispatch:
@@ -10,15 +9,14 @@ on:
 permissions:
   contents: read
 
-# Yeni bir commit gelince ayni PR'in eski calismasini iptal et; master'daki
-# push calismalari iptal edilmez.
+# A new commit cancels the PR's superseded run; master pushes are never cancelled.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
-    runs-on: macos-latest # proje yalnizca macOS'i hedefler
+    runs-on: macos-latest # the project targets macOS only
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,14 +26,9 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build
-        run: go build ./...
+      - name: Go checks (same script as the pre-push hook)
+        run: sh .githooks/pre-push
 
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test ./...
-
-      - name: Gofmt
-        run: test -z "$(gofmt -l .)"
+      - name: Build the menu bar app
+        run: swift build
+        working-directory: menubar
