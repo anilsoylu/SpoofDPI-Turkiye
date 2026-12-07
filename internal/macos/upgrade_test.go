@@ -5,19 +5,6 @@ import (
 	"testing"
 )
 
-func TestHelperStaleContent(t *testing.T) {
-	want := ExpectedHelper()
-	if !helperStaleContent("eski helper içeriği", want) {
-		t.Error("farklı içerik stale sayılmalı")
-	}
-	if helperStaleContent(want, want) {
-		t.Error("birebir eşleşen içerik güncel sayılmalı")
-	}
-	if !helperStaleContent(want+"\n", want) {
-		t.Error("tek bayt farkı bile stale sayılmalı (sessiz sapma yok)")
-	}
-}
-
 func TestRefreshHelperScript(t *testing.T) {
 	s := refreshHelperScript("# clean\n")
 	for _, want := range []string{

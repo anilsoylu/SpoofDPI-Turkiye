@@ -15,12 +15,6 @@ func ExpectedHelper() string {
 	return HelperScript(engine.BinPath(), engine.HostlistPath(), engine.ExcludePath())
 }
 
-// helperStaleContent, diskteki helper birebir güncel şablonla eşleşmiyorsa
-// true döner. Saf karşılaştırma (test edilebilir); dosya okuma HelperStale'de.
-func helperStaleContent(onDisk, expected string) bool {
-	return onDisk != expected
-}
-
 // HelperStale, kurulu helper'ın güncel olup olmadığını döndürür. Helper
 // root:sahipli ama dünyaca okunabilir (0755) olduğundan karşılaştırma
 // ayrıcalıksız yapılır. Dosya yoksa/okunamazsa (true, err) döner.
@@ -29,7 +23,7 @@ func HelperStale() (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	return helperStaleContent(string(data), ExpectedHelper()), nil
+	return string(data) != ExpectedHelper(), nil
 }
 
 // refreshHelperScript, helper dosyasını güncel şablonla yenileyen kök betiği

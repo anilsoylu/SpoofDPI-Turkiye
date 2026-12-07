@@ -176,18 +176,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    func restart() {
-        busy = true
-        Task {
-            // Niyete dokunma: on başarısız olursa kullanıcı kapatmış sayılmasın.
-            CLI.off(keepIntent: true)
-            let r = CLI.on()
-            lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-            refresh()
-            busy = false
-        }
-    }
-
     // applyDomains, metni satırlara böler, CLI ile kaydeder+uygular, sonra
     // config'ten okunan NORMALIZE edilmiş listeyi onSaved ile geri verir.
     // Çağıran taraf bununla TextEditor metnini yalnızca KAYDET sonrası
@@ -222,28 +210,6 @@ final class AppState: ObservableObject {
             // Kaldırma sonrası ortada çalışmayan bir panel bırakma; çık.
             // (@MainActor bağlamında main thread'de çalışır.)
             NSApplication.shared.terminate(nil)
-        }
-    }
-
-    // MARK: - Eski yardımcılar (geriye uyumluluk)
-
-    func addDomain(_ domain: String) {
-        let trimmed = domain.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        busy = true
-        Task {
-            CLI.add(trimmed)
-            refresh()
-            busy = false
-        }
-    }
-
-    func removeDomain(_ domain: String) {
-        busy = true
-        Task {
-            CLI.remove(domain)
-            refresh()
-            busy = false
         }
     }
 

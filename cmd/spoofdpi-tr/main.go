@@ -30,7 +30,7 @@ func main() {
 	case "version", "-v", "--version":
 		fmt.Printf("spoofdpi-tr %s\n", version)
 	case "install":
-		err = runInstall(args)
+		err = runInstall()
 	case "on", "start":
 		err = runOn()
 	case "off", "stop":
@@ -99,8 +99,7 @@ Komutlar:
 
 // runInstall, interaktif kurulumu yürütür. Tek bir osascript admin diyaloğuyla
 // tüm sistem dosyalarını yerleştirir; sonrası parolasızdır.
-func runInstall(args []string) error {
-	_ = args
+func runInstall() error {
 	p := cli.New(os.Stdin, os.Stdout)
 
 	cfg, err := config.Load()

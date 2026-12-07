@@ -72,12 +72,6 @@ enum CLI {
     }
 
     @discardableResult
-    static func add(_ domain: String) -> (out: String, ok: Bool) { run(["add", domain]) }
-
-    @discardableResult
-    static func remove(_ domain: String) -> (out: String, ok: Bool) { run(["remove", domain]) }
-
-    @discardableResult
     static func setPort(_ p: Int) -> (out: String, ok: Bool) { run(["port", "\(p)"]) }
 
     /// Çalışma modunu değiştirir ("app" | "always").

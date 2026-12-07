@@ -2,7 +2,6 @@ package macos
 
 import (
 	"fmt"
-	"strings"
 )
 
 // HelperScript, root yetkisiyle çalışan bash helper script metnini üretir.
@@ -489,21 +488,8 @@ esac
 		ResolverDir, ResolverMarker, AppleRdrAnchorRef, BootDaemonPath, BootDaemonID, HelperPath, WatchPidPath)
 }
 
-// Plist üretimi TEK KAYNAK olarak helper'ın write_plist fonksiyonundadır (#2);
-// Go tarafı plist üretmez. Bkz. HelperScript içindeki write_plist.
-
 // SudoersRule, helper'ın parolasız çağrılmasını sağlayan sudoers satırını üretir.
 // /etc/sudoers.d/spoofdpi-tr olarak yazılır (chmod 440, visudo -cf ile doğrula).
 func SudoersRule(user string) string {
 	return fmt.Sprintf("%s ALL=(root) NOPASSWD: %s *\n", user, HelperPath)
-}
-
-// xmlEscape, plist string'leri için minimal XML kaçışı yapar.
-func xmlEscape(s string) string {
-	r := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-	)
-	return r.Replace(s)
 }
