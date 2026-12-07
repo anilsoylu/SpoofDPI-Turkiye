@@ -81,6 +81,23 @@ struct SettingsScreen: View {
                         .disabled(state.busy || !portDirty || !portValid)
                     }
 
+                    // Çalışma modu
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker(state.t("settings.mode"), selection: Binding(
+                            get: { state.mode },
+                            set: { state.setMode($0) }
+                        )) {
+                            Text(state.t("settings.mode.app")).tag("app")
+                            Text(state.t("settings.mode.always")).tag("always")
+                        }
+                        .pickerStyle(.radioGroup)
+                        .disabled(state.busy)
+                        Text(state.t(state.mode == "always" ? "settings.mode.always.hint" : "settings.mode.app.hint"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     // Dil
                     Picker(state.t("settings.language"), selection: $state.lang) {
                         ForEach(Lang.allCases, id: \.self) { lang in
@@ -112,7 +129,7 @@ struct SettingsScreen: View {
             }
             .formStyle(.grouped)
         }
-        .frame(height: 380)
+        .frame(height: 480)
         .onAppear { portValue = state.port }
         // state.port harici değişirse (ör. refresh) alanı senkronla — ama
         // kullanıcı düzenlerken değil: yalnızca busy değilken ve dirty değilken.

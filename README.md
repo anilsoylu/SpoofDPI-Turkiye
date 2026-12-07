@@ -53,6 +53,17 @@ spoofdpi-tr upgrade-helper  # kurulu helper'ı güncelle (tek seferlik admin)
 spoofdpi-tr uninstall        # tamamen kaldır
 ```
 
+##### Çalışma modu
+
+- **app** (varsayılan): koruma yalnızca menü çubuğu uygulaması açıkken ve anahtarı açıkken çalışır. Uygulamadan çıkınca (oturum kapatma/kapanış dahil) kapanır; anahtar açıksa uygulama bir sonraki açılışta korumayı geri açar. Anahtarı kendiniz kapatırsanız uygulamayı yeniden açsanız da kapalı kalır. Açılışta koruma başlamaz; her açılışta bir temizlik işi çalışıp çökme/elektrik kesintisinden kalanı kapatır. Uygulama çökerse ya da zorla kapatılırsa küçük bir bekçi süreç de korumayı kapatır.
+- **always**: uygulamasız 24/7. `on` ayrıca açılışta başlatmayı etkinleştirir, `off` devre dışı bırakır; uygulama yalnızca uzaktan kumandadır.
+
+```bash
+spoofdpi-tr mode             # geçerli modu göster
+spoofdpi-tr mode always      # her zaman (açılışta da) çalış
+spoofdpi-tr mode app         # yalnızca uygulama açıkken çalış
+```
+
 #### Menü Çubuğu Uygulaması
 
 Proje, terminal sevmeyenler için native bir **macOS menü çubuğu uygulaması** (SwiftUI) içerir.
@@ -145,6 +156,17 @@ spoofdpi-tr port 9090        # change the tpws redirect port (1-65535)
 spoofdpi-tr update-engine   # rebuild the tpws engine from latest zapret source
 spoofdpi-tr upgrade-helper  # refresh the installed helper (one-time admin)
 spoofdpi-tr uninstall        # remove everything
+```
+
+##### Run mode
+
+- **app** (default): protection runs only while the menu bar app is open and its switch is on. It stops when you quit the app (including logout/shutdown); if the switch was on, the app turns protection back on at its next launch. If you turn the switch off yourself, it stays off when you reopen the app. Protection does not start at boot; a cleanup job runs at every boot to switch off anything a crash or power loss left behind, and a small watchdog turns protection off if the app crashes or is force-quit.
+- **always**: 24/7 without the app. `on` also enables start at boot and `off` disables it; the app is just a remote.
+
+```bash
+spoofdpi-tr mode             # show the current mode
+spoofdpi-tr mode always      # run always (also at boot)
+spoofdpi-tr mode app         # run only while the app is open
 ```
 
 #### Menu Bar App

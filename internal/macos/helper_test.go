@@ -5,8 +5,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // testHelper, sabit yollarla üretilmiş helper metnini döndürür.
@@ -288,10 +291,13 @@ func TestHelperStopStaysOffAcrossBoot(t *testing.T) {
 	if from < 0 || to < from {
 		t.Fatalf("stop dalı bulunamadı: from=%d to=%d", from, to)
 	}
-	stop := s[from:to]
+	if !strings.Contains(s[from:to], "do_stop") {
+		t.Error("stop dalı do_stop çağırmalı")
+	}
+	doStop := bashFunc(t, s, "do_stop")
 	for _, want := range []string{`rm -f "$PLIST"`, `pfctl -a "$PF_ANCHOR" -F all`, `remove_resolvers " "`} {
-		if !strings.Contains(stop, want) {
-			t.Errorf("stop dalı %q içermeli", want)
+		if !strings.Contains(doStop, want) {
+			t.Errorf("do_stop %q içermeli", want)
 		}
 	}
 }
@@ -413,5 +419,250 @@ func TestSudoersRule(t *testing.T) {
 	want := "anil ALL=(root) NOPASSWD: /usr/local/libexec/spoofdpi-tr-helper *\n"
 	if r != want {
 		t.Errorf("SudoersRule=%q, beklenen %q", r, want)
+	}
+}
+
+// TestHelperAutostartCommand, autostart dalının varlığını ve usage satırını doğrular.
+func TestHelperAutostartCommand(t *testing.T) {
+	s := testHelper()
+	for _, want := range []string{"autostart)", "start|stop|status|autostart"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("helper %q içermeli", want)
+		}
+	}
+}
+
+// TestHelperCheckPort, start/autostart'ın paylaştığı check_port'u gerçek bash'te
+// sınar: sudoers 'helper *' olduğundan argüman ayrıcalık sınırında doğrulanmalı.
+func TestHelperCheckPort(t *testing.T) {
+	fn := bashFunc(t, testHelper(), "check_port")
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	for arg, wantOK := range map[string]bool{
+		"988": true, "1": true, "65535": true,
+		"abc": false, "0": false, "70000": false, "1;rm": false, "": false, "-5": false,
+	} {
+		err := exec.Command(bash, "-c", fn+"\ncheck_port \"$1\"", "x", arg).Run()
+		if (err == nil) != wantOK {
+			t.Errorf("check_port(%q): ok=%v, beklenen %v", arg, err == nil, wantOK)
+		}
+	}
+}
+
+// helperAutostart, helper'ın autostart dalını gerçek bash'te çalıştırır;
+// BOOT_PLIST geçici dosyaya yönlendirilir, launchctl/chown no-op stub'lanır.
+func helperAutostart(t *testing.T, plist string, args ...string) (string, error) {
+	t.Helper()
+	return helperRun(t, plist, "", "", args...)
+}
+
+// helperRun, helper'ı gerçek bash'te çalıştırır: BOOT_PLIST ve (verilirse)
+// WATCH_PIDFILE geçici yollara yönlendirilir; marker verilirse do_stop o dosyayı
+// yaratan bir taslakla değiştirilir (gerçek pfctl/launchctl koşmaz).
+func helperRun(t *testing.T, plist, pidfile, marker string, args ...string) (string, error) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash yok")
+	}
+	dir := t.TempDir()
+	for _, stub := range []string{"launchctl", "chown"} {
+		if err := os.WriteFile(filepath.Join(dir, stub), []byte("#!/bin/bash\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := strings.Replace(testHelper(), `BOOT_PLIST="`+BootDaemonPath+`"`, `BOOT_PLIST="`+plist+`"`, 1)
+	if pidfile != "" {
+		h = strings.Replace(h, `WATCH_PIDFILE="`+WatchPidPath+`"`, `WATCH_PIDFILE="`+pidfile+`"`, 1)
+	}
+	if marker != "" {
+		h = strings.Replace(h, "\ncmd=\"${1:-}\"", "\ndo_stop() { : > '"+marker+"'; }\ncmd=\"${1:-}\"", 1)
+	}
+	f := filepath.Join(dir, "helper.sh")
+	if err := os.WriteFile(f, []byte(h), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, append([]string{f}, args...)...)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "WATCH_INTERVAL=0.1")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// TestHelperAutostartPlist, autostart <port> boot plist'ini doğru içerikle
+// yazar, off siler, geçersiz argüman plist'i hiç oluşturmaz.
+func TestHelperAutostartPlist(t *testing.T) {
+	plist := filepath.Join(t.TempDir(), "boot.plist")
+	if out, err := helperAutostart(t, plist, "autostart", "1234"); err != nil {
+		t.Fatalf("autostart 1234: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(plist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"<string>" + BootDaemonID + "</string>",
+		"<string>" + HelperPath + "</string>",
+		"<string>start</string>",
+		"<string>1234</string>",
+		"<key>RunAtLoad</key>",
+		"/var/log/spoofdpi-tr-boot.out.log",
+		"/var/log/spoofdpi-tr-boot.err.log",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("boot plist %q içermeli:\n%s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "KeepAlive") {
+		t.Error("boot plist KeepAlive içermemeli")
+	}
+	if out, err := helperAutostart(t, plist, "autostart", "off"); err != nil {
+		t.Fatalf("autostart off: %v\n%s", err, out)
+	}
+	data, err = os.ReadFile(plist)
+	if err != nil {
+		t.Fatalf("autostart off plist'i SİLMEMELİ, stop olarak yazmalı: %v", err)
+	}
+	if !strings.Contains(string(data), "<string>stop</string>") ||
+		strings.Contains(string(data), "<string>start</string>") ||
+		strings.Contains(string(data), "<string>1234</string>") {
+		t.Errorf("autostart off plist'i [helper, stop] olmalı:\n%s", data)
+	}
+	os.Remove(plist)
+	for _, bad := range [][]string{{"autostart"}, {"autostart", "abc"}, {"autostart", "0"}, {"autostart", "70000"}, {"autostart", "1;rm"}} {
+		if _, err := helperAutostart(t, plist, bad...); err == nil {
+			t.Errorf("%v reddedilmeli", bad)
+		}
+		if _, err := os.Stat(plist); err == nil {
+			t.Errorf("%v plist yazmamalı", bad)
+			os.Remove(plist)
+		}
+	}
+}
+
+// TestUninstallRemovesBootPlist, kaldırmanın boot plist'ini de sildiğini doğrular.
+func TestUninstallRemovesBootPlist(t *testing.T) {
+	u := UninstallScript("")
+	if !strings.Contains(u, "rm -f \""+BootDaemonPath+"\"") {
+		t.Error("UninstallScript boot plist'ini silmeli")
+	}
+	if !strings.Contains(u, "unwatch") {
+		t.Error("UninstallScript bekçiyi durdurmalı")
+	}
+	if !strings.Contains(u, "rm -f /var/log/spoofdpi-tr-*.log") {
+		t.Error("UninstallScript günlükleri silmeli")
+	}
+	if !strings.Contains(u, "rm -f \""+WatchPidPath+"\"") {
+		t.Error("UninstallScript bekçi pidfile'ını silmeli")
+	}
+}
+
+// startDummy, kısa ömürlü bir süreç başlatır; Wait ile hasat edilir (zombi ps'te
+// lstart göstermeye devam eder).
+func startDummy(t *testing.T, secs string) *exec.Cmd {
+	t.Helper()
+	c := exec.Command("sleep", secs)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go c.Wait()
+	t.Cleanup(func() { _ = c.Process.Kill() })
+	return c
+}
+
+func waitFor(d time.Duration, cond func() bool) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if cond() {
+			return true
+		}
+	}
+	return cond()
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// TestHelperWatchRunsStopWhenTargetDies, bekçinin hedef süreç ölünce do_stop
+// çalıştırdığını, hedef yaşarken çalıştırmadığını ve pidfile'ı temizlediğini
+// gerçek bash'te sınar.
+func TestHelperWatchRunsStopWhenTargetDies(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, marker, plist := filepath.Join(dir, "w.pid"), filepath.Join(dir, "stopped"), filepath.Join(dir, "boot.plist")
+
+	long := startDummy(t, "30")
+	out, err := helperRun(t, plist, pidfile, marker, "watch", strconv.Itoa(long.Process.Pid))
+	if err != nil {
+		t.Fatalf("watch: %v\n%s", err, out)
+	}
+	if !exists(pidfile) {
+		t.Fatal("watch pidfile yazmalı")
+	}
+	if waitFor(1500*time.Millisecond, func() bool { return exists(marker) }) {
+		t.Fatal("hedef yaşarken do_stop çalışmamalı")
+	}
+	_ = long.Process.Kill()
+	if !waitFor(5*time.Second, func() bool { return exists(marker) }) {
+		t.Fatal("hedef ölünce do_stop çalışmalı")
+	}
+	if !waitFor(2*time.Second, func() bool { return !exists(pidfile) }) {
+		t.Error("bekçi pidfile'ı silmeli")
+	}
+}
+
+// TestHelperUnwatch, unwatch'ın bekçiyi öldürdüğünü (hedef sonra ölse de stop
+// çalışmaz) ve pidfile'ı sildiğini sınar.
+func TestHelperUnwatch(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, marker, plist := filepath.Join(dir, "w.pid"), filepath.Join(dir, "stopped"), filepath.Join(dir, "boot.plist")
+	target := startDummy(t, "30")
+	if out, err := helperRun(t, plist, pidfile, marker, "watch", strconv.Itoa(target.Process.Pid)); err != nil {
+		t.Fatalf("watch: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wpid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if out, err := helperRun(t, plist, pidfile, marker, "unwatch"); err != nil {
+		t.Fatalf("unwatch: %v\n%s", err, out)
+	}
+	if exists(pidfile) {
+		t.Error("unwatch pidfile'ı silmeli")
+	}
+	if !waitFor(2*time.Second, func() bool { return syscall.Kill(wpid, 0) != nil }) {
+		t.Error("unwatch bekçiyi öldürmeli")
+	}
+	_ = target.Process.Kill()
+	if waitFor(1*time.Second, func() bool { return exists(marker) }) {
+		t.Error("unwatch sonrası do_stop çalışmamalı")
+	}
+}
+
+// TestHelperWatchRejectsBadPid, watch'ın pid'i ayrıcalık sınırında doğruladığını sınar.
+func TestHelperWatchRejectsBadPid(t *testing.T) {
+	dir := t.TempDir()
+	pidfile, plist := filepath.Join(dir, "w.pid"), filepath.Join(dir, "boot.plist")
+	for _, bad := range []string{"abc", "0", "1;rm", "123456789", "-1", ""} {
+		out, err := helperRun(t, plist, pidfile, "", "watch", bad)
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 {
+			t.Errorf("watch %q exit 2 olmalı: %v\n%s", bad, err, out)
+		}
+	}
+	// Var olmayan ama geçerli biçimli pid: exit 1, pidfile yok.
+	if _, err := helperRun(t, plist, pidfile, "", "watch", "99999999"); err == nil {
+		t.Error("var olmayan pid exit 1 vermeli")
+	}
+	if exists(pidfile) {
+		t.Error("başarısız watch pidfile yazmamalı")
+	}
+}
+
+// TestHelperStatusWatchLine, status'a watch satırı eklendiğini doğrular.
+func TestHelperStatusWatchLine(t *testing.T) {
+	for _, want := range []string{"watch: aktif", "watch: yok", "watcher_pid"} {
+		if !strings.Contains(testHelper(), want) {
+			t.Errorf("helper %q içermeli", want)
+		}
 	}
 }

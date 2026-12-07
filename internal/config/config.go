@@ -18,6 +18,36 @@ type Config struct {
 	// Domains, tpws hostlist'ine yazılan, DPI-bypass uygulanacak alan adları
 	// (örn. "discord.com"). tpws "subdomain auto apply" yapar; düz domain yeterli.
 	Domains []string `json:"domains"`
+	// Mode, çalışma modudur: ModeApp (varsayılan; koruma yalnızca menü çubuğu
+	// uygulaması açıkken) ya da ModeAlways (açılışta da kendiliğinden başlar).
+	// Boş/eksik değer ModeApp sayılır; bkz. RunMode.
+	Mode string `json:"mode,omitempty"`
+	// Wanted, kullanıcının koruma niyetidir: `on` true, `off` false yazar.
+	// Uygulama açılışta niyet true ise korumayı geri açar. nil = hiç kaydedilmemiş.
+	Wanted *bool `json:"wanted,omitempty"`
+}
+
+// Çalışma modları.
+const (
+	ModeApp    = "app"
+	ModeAlways = "always"
+)
+
+// ValidateMode, modun bilinen değerlerden biri olduğunu denetler.
+func ValidateMode(m string) error {
+	if m != ModeApp && m != ModeAlways {
+		return fmt.Errorf("mod %q geçersiz; %s ya da %s olmalı", m, ModeApp, ModeAlways)
+	}
+	return nil
+}
+
+// RunMode, etkin modu döndürür; yalnızca tam "always" ModeAlways'tır, boş ya da
+// bilinmeyen her değer ModeApp'e eşlenir.
+func (c *Config) RunMode() string {
+	if c.Mode == ModeAlways {
+		return ModeAlways
+	}
+	return ModeApp
 }
 
 // Default, ilk kurulumda kullanılan makul Türkiye varsayılanlarını döndürür.

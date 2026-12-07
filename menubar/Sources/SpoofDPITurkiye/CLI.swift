@@ -67,7 +67,9 @@ enum CLI {
     static func on() -> (out: String, ok: Bool) { run(["on"]) }
 
     @discardableResult
-    static func off() -> (out: String, ok: Bool) { run(["off"]) }
+    static func off(keepIntent: Bool = false) -> (out: String, ok: Bool) {
+        run(keepIntent ? ["off", "--keep-intent"] : ["off"])
+    }
 
     @discardableResult
     static func add(_ domain: String) -> (out: String, ok: Bool) { run(["add", domain]) }
@@ -77,6 +79,18 @@ enum CLI {
 
     @discardableResult
     static func setPort(_ p: Int) -> (out: String, ok: Bool) { run(["port", "\(p)"]) }
+
+    /// Çalışma modunu değiştirir ("app" | "always").
+    @discardableResult
+    static func mode(_ m: String) -> (out: String, ok: Bool) { run(["mode", m]) }
+
+    /// Bekçiyi başlatır: bu pid ölünce (çökme/zorla kapatma) koruma kapanır.
+    @discardableResult
+    static func watch(_ pid: Int32) -> (out: String, ok: Bool) { run(["watch", "\(pid)"]) }
+
+    /// Bekçiyi durdurur.
+    @discardableResult
+    static func unwatch() -> (out: String, ok: Bool) { run(["unwatch"]) }
 
     /// `spoofdpi-tr status` çıktısını döndürür (durum tespiti için).
     @discardableResult

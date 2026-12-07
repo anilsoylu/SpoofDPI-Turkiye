@@ -12,6 +12,7 @@ RESOLVER_DIR="/etc/resolver"
 RESOLVER_MARKER="# managed by spoofdpi-tr"
 LAUNCHD_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.plist"
 LAUNCHD_ID="com.spoofdpi-tr"
+BOOT_PATH="/Library/LaunchDaemons/com.spoofdpi-tr.boot.plist"
 PF_CONF="/etc/pf.conf"
 SPOOF_DIR="$HOME/.spoofdpi-tr"
 
@@ -34,6 +35,9 @@ fi
 
 # Yöntem 2: Fallback — binary bulunamazsa manuel temizlik (root gerekir).
 echo "Binary bulunamadı — manuel temizlik (yönetici parolası istenebilir)..."
+
+# Bekçiyi durdur (hata önemsiz); helper silinmeden önce çalışmalı.
+sudo "$HELPER_PATH" unwatch 2>/dev/null || true
 
 # LaunchDaemon'u durdur (tpws root daemon).
 sudo launchctl bootout system "$LAUNCHD_PATH" 2>/dev/null \
@@ -68,7 +72,8 @@ if [ -f "$PF_CONF" ] && grep -q '"spoofdpi-tr"' "$PF_CONF"; then
 fi
 
 # Sistem dosyalarını sil. Eski anchor dosyası yalnızca pf güvenliyse silinir.
-sudo rm -f "$HELPER_PATH" "$SUDOERS_PATH" "$LAUNCHD_PATH" 2>/dev/null || true
+sudo rm -f "$HELPER_PATH" "$SUDOERS_PATH" "$LAUNCHD_PATH" "$BOOT_PATH" 2>/dev/null || true
+sudo rm -f /var/log/spoofdpi-tr-*.log /var/run/spoofdpi-tr-watch.pid 2>/dev/null || true
 if [ "$anchor_safe_to_remove" -eq 1 ]; then
   sudo rm -f "$ANCHOR_PATH" 2>/dev/null || true
 fi

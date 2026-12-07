@@ -4,12 +4,14 @@ import AppKit
 
 // MARK: - Config JSON modeli
 
-// Yalnızca app'in kullandığı alanlar (port + domains). Go config'i ek alanlar
+// Yalnızca app'in kullandığı alanlar (port + domains + mode). Go config'i ek alanlar
 // (enable_doh, dns_addr) da yazabilir; Codable bilinmeyen anahtarları yok sayar.
 // spoofdpi_version ARTIK YAZILMIYOR — zorunlu alan koymak decode'u bozardı.
 private struct ConfigJSON: Codable {
     var port: Int
     var domains: [String]
+    var mode: String?   // "app" | "always"; "always" dışındaki her değer = app
+    var wanted: Bool?   // koruma niyeti (CLI on/off yazar); eksik = kaydedilmemiş
 }
 
 // MARK: - Bağlantı testi sonucu
@@ -30,6 +32,7 @@ final class AppState: ObservableObject {
     @Published var version: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
     @Published var cliInstalled: Bool = false
     @Published var busy: Bool = false
+    @Published var mode: String = "app"
 
     @Published var lang: Lang = .tr
     @Published var lastMessage: String = ""
@@ -47,18 +50,35 @@ final class AppState: ObservableObject {
     func refresh() {
         cliInstalled = CLI.findBinary() != nil
 
-        let configPath = (NSHomeDirectory() as NSString)
-            .appendingPathComponent(".spoofdpi-tr/config.json")
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: configPath)),
-           let cfg = try? JSONDecoder().decode(ConfigJSON.self, from: data) {
+        if let cfg = Self.readConfig() {
             port = cfg.port
             domains = cfg.domains
+            mode = Self.runMode(cfg)
         } else {
             port = 988
             domains = []
+            mode = "app"
         }
 
         running = isServiceRunning()
+    }
+
+    private nonisolated static func readConfig() -> ConfigJSON? {
+        let path = (NSHomeDirectory() as NSString)
+            .appendingPathComponent(".spoofdpi-tr/config.json")
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+        return try? JSONDecoder().decode(ConfigJSON.self, from: data)
+    }
+
+    // Go'daki RunMode ile aynı: yalnızca tam "always" always'tır.
+    private nonisolated static func runMode(_ cfg: ConfigJSON) -> String {
+        cfg.mode == "always" ? "always" : "app"
+    }
+
+    private func watchFailedMessage() -> String {
+        lang == .tr
+            ? "Çökme bekçisi başlatılamadı. Şunu deneyin: spoofdpi-tr upgrade-helper"
+            : "Crash watchdog could not start. Try: spoofdpi-tr upgrade-helper"
     }
 
     // MARK: - Servis durumu
@@ -100,10 +120,67 @@ final class AppState: ObservableObject {
         }
     }
 
+    // Açılış kancası (applicationDidFinishLaunching, ilk refresh sonrası): app
+    // modunda niyet (config.json "wanted") açıksa koruma geri açılır; kapalıysa
+    // kapalı kalır. Niyet hiç kaydedilmemişse (eski sürümden geçiş) mevcut
+    // durumdan türetilir. sudo süreçleri açılışı geciktirmesin diye arka planda.
+    func applyLaunchPolicy() {
+        guard cliInstalled, mode == "app" else { return }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let wanted = Self.readConfig()?.wanted ?? running
+        let wasRunning = running
+        // Açılış on/watch sürerken anahtar/yeniden başlat ile yarışmasın.
+        busy = true
+        Task.detached { [weak self] in
+            // Önce bekçi (eski bekçiyi öldürür); koruma açıldığında hep gözetimde olsun.
+            let w = CLI.watch(pid)
+            let on = (wanted && !wasRunning) ? CLI.on() : nil
+            await MainActor.run {
+                guard let self else { return }
+                if !w.ok { self.lastMessage = self.watchFailedMessage() }
+                if let on, !on.ok {
+                    self.lastMessage = on.out.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                self.refresh()
+                self.busy = false
+            }
+        }
+    }
+
+    // Çıkış kancası (applicationWillTerminate; oturum kapatma/kapanışta da
+    // tetiklenir): app modunda SENKRON kapatır ve bekçiyi durdurur; niyete
+    // dokunmaz (--keep-intent). Yalnızca modu config'ten okur: refresh() durum
+    // sorgusu (sudo) çıkışı geciktirirdi. Mod terminalden değişmiş olabilir.
+    func stopForQuit() {
+        guard cliInstalled, let cfg = Self.readConfig(), Self.runMode(cfg) == "app" else { return }
+        CLI.off(keepIntent: true)
+        CLI.unwatch()
+    }
+
+    func setMode(_ m: String) {
+        guard m != mode else { return }
+        busy = true
+        Task {
+            let r = CLI.mode(m)
+            if !r.ok {
+                lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if m == "app" {
+                if !CLI.watch(ProcessInfo.processInfo.processIdentifier).ok {
+                    lastMessage = watchFailedMessage()
+                }
+            } else {
+                CLI.unwatch()
+            }
+            refresh()
+            busy = false
+        }
+    }
+
     func restart() {
         busy = true
         Task {
-            CLI.off()
+            // Niyete dokunma: on başarısız olursa kullanıcı kapatmış sayılmasın.
+            CLI.off(keepIntent: true)
             let r = CLI.on()
             lastMessage = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             refresh()
